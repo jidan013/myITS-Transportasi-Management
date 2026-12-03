@@ -1,8 +1,9 @@
 "use client";
 
+import React, { useState, useRef, useEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { useSyncExternalStore } from "react";
-import { ArrowRight, CalendarDays, Moon, Sun } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ArrowRight, CalendarDays, Loader2, Moon, Sun } from "lucide-react";
 
 /** Ubah tujuan tombol di sini sesuai route halaman publikmu. */
 const ROUTES = {
@@ -73,11 +74,33 @@ function getThemeSnapshot(): boolean {
 const getServerThemeSnapshot = () => false;
 
 export function LandingView() {
+  const router = useRouter();
+  const [isNavigating, setIsNavigating] = useState<boolean>(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const dark = useSyncExternalStore(
     subscribeTheme,
     getThemeSnapshot,
     getServerThemeSnapshot,
   );
+
+  // Bersihkan timer apabila komponen ditutup sebelum 2 detik berakhir
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const handleMasukClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+
+    if (isNavigating) return;
+    setIsNavigating(true);
+
+    timerRef.current = setTimeout(() => {
+      router.push(ROUTES.masuk);
+    }, 2000);
+  };
 
   const toggleTheme = () => {
     try {
@@ -117,10 +140,23 @@ export function LandingView() {
 
           <Link
             href={ROUTES.masuk}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#0a84ff] px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-[#0074e6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] focus-visible:ring-offset-2"
+            onClick={handleMasukClick}
+            aria-disabled={isNavigating}
+            className={`inline-flex items-center gap-2 rounded-xl bg-[#0a84ff] px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-[#0074e6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] focus-visible:ring-offset-2 ${
+              isNavigating ? "pointer-events-none opacity-75" : ""
+            }`}
           >
-            Masuk
-            <ArrowRight size={16} />
+            {isNavigating ? (
+              <>
+                <Loader2 size={16} className="animate-spin" />
+                Memuat...
+              </>
+            ) : (
+              <>
+                Masuk
+                <ArrowRight size={16} />
+              </>
+            )}
           </Link>
         </div>
       </header>
@@ -158,10 +194,23 @@ export function LandingView() {
 
           <Link
             href={ROUTES.masuk}
-            className="mt-10 inline-flex items-center gap-3 rounded-2xl bg-[#0a84ff] px-12 py-4 text-sm font-bold text-white transition-colors hover:bg-[#0074e6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] focus-visible:ring-offset-2"
+            onClick={handleMasukClick}
+            aria-disabled={isNavigating}
+            className={`mt-10 inline-flex items-center gap-3 rounded-2xl bg-[#0a84ff] px-12 py-4 text-sm font-bold text-white transition-colors hover:bg-[#0074e6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] focus-visible:ring-offset-2 ${
+              isNavigating ? "pointer-events-none opacity-75" : ""
+            }`}
           >
-            Masuk
-            <ArrowRight size={16} />
+            {isNavigating ? (
+              <>
+                <Loader2 size={16} className="animate-spin" />
+                Memuat...
+              </>
+            ) : (
+              <>
+                Masuk
+                <ArrowRight size={16} />
+              </>
+            )}
           </Link>
 
           <div className="mt-8 pl-5">

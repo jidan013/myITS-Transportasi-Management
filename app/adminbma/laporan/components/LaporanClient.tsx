@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -13,8 +14,31 @@ import {
   useReactTable,
 } from "@tanstack/react-table";
 import { toast } from "sonner";
+import {
+  type LucideIcon,
+  FileSpreadsheet,
+  FileText,
+  Search,
+  RotateCcw,
+  ListFilter,
+  CalendarDays,
+  ChevronDown,
+  ChevronUp,
+  ChevronsUpDown,
+  ChevronLeft,
+  ChevronRight,
+  CheckCircle2,
+  Clock,
+  XCircle,
+  ClipboardList,
+  Download,
+  Loader2,
+  AlertTriangle,
+  Eye,
+} from "lucide-react";
+
 import { getAllBookings } from "@/lib/services/booking-service";
-import type { Booking } from "@/types/booking";
+import type { Booking, BookingStatus } from "@/types/booking";
 import { cn } from "@/lib/utils";
 
 import { Button } from "@/components/ui/button";
@@ -27,7 +51,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
 import {
   Tooltip,
@@ -44,35 +72,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-import {
-  FileSpreadsheet,
-  FileText,
-  Search,
-  RotateCcw,
-  ListFilter,
-  CalendarDays,
-  ChevronDown,
-  ChevronUp,
-  ChevronsUpDown,
-  ChevronLeft,
-  ChevronRight,
-  CheckCircle2,
-  Clock,
-  XCircle,
-  ClipboardList,
-  Car,
-  CalendarClock,
-  Download,
-  Loader2,
-  AlertTriangle,
-  Eye,
-} from "lucide-react";
-
 // ─────────────────────────────────────────────────────────────────────────────
 // TYPES
 // ─────────────────────────────────────────────────────────────────────────────
 
-type LaporanStatus = "disetujui" | "ditolak" | "menunggu";
+type LaporanStatus = BookingStatus;
 type StatusFilter = LaporanStatus | "all";
 
 interface DashboardStats {
@@ -84,16 +88,23 @@ interface DashboardStats {
 
 interface FilterFormValues {
   status: StatusFilter;
-  unitKerja: string; // "all" | unit name
-  kendaraan: string; // "all" | vehicle name
+  unitKerja: string;
+  kendaraan: string;
 }
 
 type ExportFormat = "excel" | "pdf";
-type ExportStage = "idle" | "confirm" | "fetching" | "building" | "preparing" | "done" | "error";
+
+type ExportStage =
+  | "idle"
+  | "confirm"
+  | "fetching"
+  | "building"
+  | "preparing"
+  | "done"
+  | "error";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ITS BRAND TOKENS
-// (per redesign brief — used consistently across UI and the exported Excel file)
 // ─────────────────────────────────────────────────────────────────────────────
 
 const ITS = {
@@ -106,7 +117,6 @@ const ITS = {
   white: "#FFFFFF",
 };
 
-// Hex without '#', used for xlsx-js-style fills
 const ITS_HEX = {
   primary: "005BAC",
   secondary2: "0D47A1",
@@ -115,7 +125,12 @@ const ITS_HEX = {
 
 const STATUS_META: Record<
   LaporanStatus,
-  { label: string; hex: string; icon: typeof CheckCircle2; badgeClass: string }
+  {
+    label: string;
+    hex: string;
+    icon: LucideIcon;
+    badgeClass: string;
+  }
 > = {
   disetujui: {
     label: "Disetujui",
@@ -137,70 +152,6 @@ const STATUS_META: Record<
   },
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-// HELPERS
-// ─────────────────────────────────────────────────────────────────────────────
-
-const formatDate = (dateStr?: string | null): string => {
-  if (!dateStr) return "-";
-  try {
-    return new Date(dateStr).toLocaleDateString("id-ID", {
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-    });
-  } catch {
-    return "-";
-  }
-};
-
-const formatDateInput = (d: Date) => {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-};
-
-function calcTrend(bookings: Booking[], field: "all" | LaporanStatus): number {
-  const now = new Date();
-  const thisM = now.getMonth();
-  const thisY = now.getFullYear();
-  const prevM = thisM === 0 ? 11 : thisM - 1;
-  const prevY = thisM === 0 ? thisY - 1 : thisY;
-
-  const inMonth = (b: Booking, m: number, y: number) => {
-    const d = new Date(b.tanggal_pinjam);
-    return d.getMonth() === m && d.getFullYear() === y;
-  };
-  const filter = (b: Booking) => field === "all" || b.status_booking === field;
-
-  const curr = bookings.filter((b) => filter(b) && inMonth(b, thisM, thisY)).length;
-  const prev = bookings.filter((b) => filter(b) && inMonth(b, prevM, prevY)).length;
-
-  if (prev === 0) return curr > 0 ? 100 : 0;
-  return Math.round(((curr - prev) / prev) * 100);
-}
-
-function getInitials(name: string): string {
-  return name
-    .split(" ")
-    .slice(0, 2)
-    .map((w) => w[0]?.toUpperCase() ?? "")
-    .join("");
-}
-
-// Rough client-side estimate only — used to give the user a sense of scale
-// before they commit to downloading, not a byte-accurate figure.
-function estimateFileSize(rowCount: number, format: ExportFormat): string {
-  const bytesPerRow = format === "excel" ? 180 : 260;
-  const base = format === "excel" ? 9_000 : 6_000;
-  const bytes = base + rowCount * bytesPerRow;
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(0)} KB`;
-  return `${(kb / 1024).toFixed(1)} MB`;
-}
-
 const AVATAR_COLORS = [
   "bg-blue-500",
   "bg-indigo-500",
@@ -212,25 +163,167 @@ const AVATAR_COLORS = [
   "bg-violet-500",
 ];
 
+const PAGE_SIZE = 10;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// HELPERS
+// ─────────────────────────────────────────────────────────────────────────────
+
+function formatDate(dateStr?: string | null): string {
+  if (!dateStr) return "-";
+
+  const date = new Date(dateStr);
+
+  if (Number.isNaN(date.getTime())) return "-";
+
+  return date.toLocaleDateString("id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function formatDateInput(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+}
+
+function parseDate(value?: string | null): Date | null {
+  if (!value) return null;
+
+  const date = new Date(value);
+
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function getBookingStatus(booking: Booking): LaporanStatus {
+  return booking.status;
+}
+
+function calcTrend(
+  bookings: Booking[],
+  field: "all" | LaporanStatus
+): number {
+  const now = new Date();
+
+  const currentMonth = now.getMonth();
+  const currentYear = now.getFullYear();
+
+  const previousMonth = currentMonth === 0 ? 11 : currentMonth - 1;
+  const previousYear =
+    currentMonth === 0 ? currentYear - 1 : currentYear;
+
+  const isInMonth = (
+    booking: Booking,
+    month: number,
+    year: number
+  ): boolean => {
+    const date = parseDate(booking.tanggal_pinjam);
+
+    if (!date) return false;
+
+    return date.getMonth() === month && date.getFullYear() === year;
+  };
+
+  const matchesStatus = (booking: Booking): boolean =>
+    field === "all" || getBookingStatus(booking) === field;
+
+  const currentTotal = bookings.filter(
+    (booking) =>
+      matchesStatus(booking) &&
+      isInMonth(booking, currentMonth, currentYear)
+  ).length;
+
+  const previousTotal = bookings.filter(
+    (booking) =>
+      matchesStatus(booking) &&
+      isInMonth(booking, previousMonth, previousYear)
+  ).length;
+
+  if (previousTotal === 0) {
+    return currentTotal > 0 ? 100 : 0;
+  }
+
+  return Math.round(
+    ((currentTotal - previousTotal) / previousTotal) * 100
+  );
+}
+
+function getInitials(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((word) => word[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
+function estimateFileSize(
+  rowCount: number,
+  format: ExportFormat
+): string {
+  const bytesPerRow = format === "excel" ? 180 : 260;
+  const base = format === "excel" ? 9_000 : 6_000;
+  const bytes = base + rowCount * bytesPerRow;
+
+  if (bytes < 1024) return `${bytes} B`;
+
+  const kb = bytes / 1024;
+
+  if (kb < 1024) return `${kb.toFixed(0)} KB`;
+
+  return `${(kb / 1024).toFixed(1)} MB`;
+}
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "-")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+function getStatusLabel(status: LaporanStatus): string {
+  return STATUS_META[status].label;
+}
+
+function getVehicleName(booking: Booking): string {
+  return booking.vehicle?.nama_kendaraan ?? "-";
+}
+
+function getVehiclePlate(booking: Booking): string {
+  return booking.vehicle?.nomor_polisi ?? "-";
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // SMALL UI PRIMITIVES
 // ─────────────────────────────────────────────────────────────────────────────
 
-// Local skeleton primitive — avoids a hard dependency on a shadcn
-// `components/ui/skeleton` file that may not exist in every project.
-// Swap this for your own Skeleton component if you have one installed.
 function Skeleton({ className }: { className?: string }) {
-  return <div className={cn("animate-pulse rounded-md bg-slate-200", className)} />;
+  return (
+    <div
+      className={cn("animate-pulse rounded-md bg-slate-200", className)}
+    />
+  );
 }
 
 function Avatar({ name }: { name: string }) {
   const initials = getInitials(name);
-  const color = AVATAR_COLORS[name.charCodeAt(0) % AVATAR_COLORS.length];
+
+  const colorIndex =
+    name.length > 0
+      ? name.charCodeAt(0) % AVATAR_COLORS.length
+      : 0;
+
   return (
     <div
       className={cn(
         "flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold text-white",
-        color
+        AVATAR_COLORS[colorIndex]
       )}
       aria-hidden="true"
     >
@@ -242,6 +335,7 @@ function Avatar({ name }: { name: string }) {
 function StatusBadge({ status }: { status: LaporanStatus }) {
   const meta = STATUS_META[status];
   const Icon = meta.icon;
+
   return (
     <span
       className={cn(
@@ -259,22 +353,33 @@ interface StatCardProps {
   label: string;
   value: number;
   trend: number;
-  icon: React.ElementType;
+  icon: LucideIcon;
   loading: boolean;
   accent: string;
 }
 
-function StatCard({ label, value, trend, icon: Icon, loading, accent }: StatCardProps) {
+function StatCard({
+  label,
+  value,
+  trend,
+  icon: Icon,
+  loading,
+  accent,
+}: StatCardProps) {
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition-shadow hover:shadow-md">
       <div className="flex items-center justify-between">
         <span
           className="flex h-9 w-9 items-center justify-center rounded-lg"
-          style={{ backgroundColor: `${accent}14`, color: accent }}
+          style={{
+            backgroundColor: `${accent}14`,
+            color: accent,
+          }}
           aria-hidden="true"
         >
-          <Icon className="h-4.5 w-4.5" />
+          <Icon className="h-[18px] w-[18px]" />
         </span>
+
         {!loading && trend !== 0 && (
           <span
             className={cn(
@@ -287,11 +392,17 @@ function StatCard({ label, value, trend, icon: Icon, loading, accent }: StatCard
           </span>
         )}
       </div>
-      <p className="mt-4 text-[13px] font-medium text-slate-500">{label}</p>
+
+      <p className="mt-4 text-[13px] font-medium text-slate-500">
+        {label}
+      </p>
+
       {loading ? (
         <Skeleton className="mt-1.5 h-8 w-16" />
       ) : (
-        <p className="mt-1 text-3xl font-bold tabular-nums text-slate-900">{value}</p>
+        <p className="mt-1 text-3xl font-bold tabular-nums text-slate-900">
+          {value}
+        </p>
       )}
     </div>
   );
@@ -305,14 +416,18 @@ function DateField({
 }: {
   label: string;
   value: string;
-  onChange: (v: string) => void;
+  onChange: (value: string) => void;
   placeholder: string;
 }) {
-  const selected = value ? new Date(`${value}T00:00:00`) : undefined;
+  const selected = value
+    ? parseDate(`${value}T00:00:00`)
+    : undefined;
+
   return (
     <Popover>
       <PopoverTrigger asChild>
         <Button
+          type="button"
           variant="outline"
           className={cn(
             "h-10 w-full justify-start gap-2 text-left text-sm font-normal",
@@ -320,15 +435,21 @@ function DateField({
           )}
           aria-label={label}
         >
-          <CalendarDays className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+          <CalendarDays
+            className="h-4 w-4 shrink-0 text-slate-400"
+            aria-hidden="true"
+          />
           {value ? formatDate(value) : placeholder}
         </Button>
       </PopoverTrigger>
+
       <PopoverContent className="w-auto p-0" align="start">
         <Calendar
           mode="single"
-          selected={selected}
-          onSelect={(d) => onChange(d ? formatDateInput(d) : "")}
+          selected={selected ?? undefined}
+          onSelect={(date) =>
+            onChange(date ? formatDateInput(date) : "")
+          }
           initialFocus
         />
       </PopoverContent>
@@ -346,84 +467,137 @@ export default function LaporanClient() {
   const [error, setError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // Instant search — kept live, separate from the "staged" structured filters below.
+  const requestIdRef = useRef(0);
+
+  // Instant search.
   const [searchTerm, setSearchTerm] = useState("");
 
-  // Staged filters (React Hook Form), only take effect on "Terapkan Filter".
+  // Structured filters.
   const form = useForm<FilterFormValues>({
-    defaultValues: { status: "all", unitKerja: "all", kendaraan: "all" },
+    defaultValues: {
+      status: "all",
+      unitKerja: "all",
+      kendaraan: "all",
+    },
   });
-  const [appliedFilters, setAppliedFilters] = useState<FilterFormValues>({
-    status: "all",
-    unitKerja: "all",
-    kendaraan: "all",
-  });
+
+  const [appliedFilters, setAppliedFilters] =
+    useState<FilterFormValues>({
+      status: "all",
+      unitKerja: "all",
+      kendaraan: "all",
+    });
+
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [appliedDateFrom, setAppliedDateFrom] = useState("");
   const [appliedDateTo, setAppliedDateTo] = useState("");
 
-  const [sorting, setSorting] = useState<SortingState>([{ id: "tanggal_pinjam", desc: true }]);
-  const [page, setPage] = useState(1);
-  const PAGE_SIZE = 10;
+  // Table.
+  const [sorting, setSorting] = useState<SortingState>([
+    { id: "tanggal_pinjam", desc: true },
+  ]);
 
-  const [exportFormat, setExportFormat] = useState<ExportFormat | null>(null);
-  const [exportStage, setExportStage] = useState<ExportStage>("idle");
+  const [page, setPage] = useState(1);
+
+  // Export.
+  const [exportFormat, setExportFormat] =
+    useState<ExportFormat | null>(null);
+
+  const [exportStage, setExportStage] =
+    useState<ExportStage>("idle");
+
   const [exportErrorMsg, setExportErrorMsg] = useState("");
 
-  // ── Data fetching ─────────────────────────────────────────────────────────
+  // ── DATA FETCHING ─────────────────────────────────────────────────────────
 
   const fetchData = useCallback(async (showLoading = true) => {
-    if (showLoading) setLoading(true);
-    else setIsRefreshing(true);
+    const requestId = ++requestIdRef.current;
+
+    if (showLoading) {
+      setLoading(true);
+    } else {
+      setIsRefreshing(true);
+    }
+
     setError(null);
+
     try {
-      const res = await getAllBookings();
-      setData(res.data ?? []);
+      const response = await getAllBookings();
+
+      if (requestId !== requestIdRef.current) return;
+
+      setData(response.data ?? []);
     } catch {
-      setError("Gagal memuat data laporan. Periksa koneksi Anda dan coba lagi.");
+      if (requestId !== requestIdRef.current) return;
+
+      setError(
+        "Gagal memuat data laporan. Periksa koneksi Anda dan coba lagi."
+      );
+
       setData([]);
     } finally {
-      setLoading(false);
-      setIsRefreshing(false);
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, []);
 
-  const isMounted = useRef(false);
   useEffect(() => {
-    if (!isMounted.current) {
-      isMounted.current = true;
-      const controller = new AbortController();
-      fetchData(true);
-      return () => {
-        controller.abort();
-        isMounted.current = false;
-      };
-    }
+    void fetchData(true);
+
+    return () => {
+      requestIdRef.current += 1;
+    };
   }, [fetchData]);
 
-  // ── Derived filter options ───────────────────────────────────────────────
+  // ── FILTER OPTIONS ────────────────────────────────────────────────────────
 
   const unitOptions = useMemo(() => {
-    const set = new Set<string>();
-    data.forEach((b) => b.unit_kerja && set.add(b.unit_kerja));
-    return Array.from(set).sort();
+    const values = new Set<string>();
+
+    data.forEach((booking) => {
+      if (booking.unit_kerja) {
+        values.add(booking.unit_kerja);
+      }
+    });
+
+    return Array.from(values).sort((a, b) =>
+      a.localeCompare(b, "id")
+    );
   }, [data]);
 
   const vehicleOptions = useMemo(() => {
-    const set = new Set<string>();
-    data.forEach((b) => b.vehicle?.nama_kendaraan && set.add(b.vehicle.nama_kendaraan));
-    return Array.from(set).sort();
+    const values = new Set<string>();
+
+    data.forEach((booking) => {
+      const vehicleName = booking.vehicle?.nama_kendaraan;
+
+      if (vehicleName) {
+        values.add(vehicleName);
+      }
+    });
+
+    return Array.from(values).sort((a, b) =>
+      a.localeCompare(b, "id")
+    );
   }, [data]);
 
-  // ── Stats ─────────────────────────────────────────────────────────────────
+  // ── DASHBOARD STATISTICS ──────────────────────────────────────────────────
 
-  const stats: DashboardStats = useMemo(
+  const stats = useMemo<DashboardStats>(
     () => ({
       total: data.length,
-      disetujui: data.filter((b) => b.status_booking === "disetujui").length,
-      menunggu: data.filter((b) => b.status_booking === "menunggu").length,
-      ditolak: data.filter((b) => b.status_booking === "ditolak").length,
+      disetujui: data.filter(
+        (booking) => booking.status === "disetujui"
+      ).length,
+      menunggu: data.filter(
+        (booking) => booking.status === "menunggu"
+      ).length,
+      ditolak: data.filter(
+        (booking) => booking.status === "ditolak"
+      ).length,
     }),
     [data]
   );
@@ -438,67 +612,106 @@ export default function LaporanClient() {
     [data]
   );
 
-  // ── Filtering (unchanged matching rules from the original report page) ──
+  // ── FILTERING ─────────────────────────────────────────────────────────────
 
   const filteredData = useMemo(() => {
-    return data.filter((item) => {
-      const kw = searchTerm.toLowerCase();
-      const matchSearch =
-        !kw ||
-        String(item.id ?? "").includes(kw) ||
-        (item.nama ?? "").toLowerCase().includes(kw) ||
-        String(item.nrp ?? "").toLowerCase().includes(kw) ||
-        (item.unit_kerja ?? "").toLowerCase().includes(kw) ||
-        (item.vehicle?.nama_kendaraan ?? "").toLowerCase().includes(kw);
+    const keyword = searchTerm.trim().toLowerCase();
 
-      const matchStatus =
-        appliedFilters.status === "all" || item.status_booking === appliedFilters.status;
-      const matchUnit =
-        appliedFilters.unitKerja === "all" || item.unit_kerja === appliedFilters.unitKerja;
-      const matchVehicle =
+    return data.filter((item) => {
+      const searchableValues = [
+        String(item.id ?? ""),
+        item.nama ?? "",
+        String(item.nrp ?? ""),
+        item.unit_kerja ?? "",
+        item.vehicle?.nama_kendaraan ?? "",
+        item.vehicle?.nomor_polisi ?? "",
+      ];
+
+      const matchesSearch =
+        keyword.length === 0 ||
+        searchableValues.some((value) =>
+          value.toLowerCase().includes(keyword)
+        );
+
+      const matchesStatus =
+        appliedFilters.status === "all" ||
+        item.status === appliedFilters.status;
+
+      const matchesUnit =
+        appliedFilters.unitKerja === "all" ||
+        item.unit_kerja === appliedFilters.unitKerja;
+
+      const matchesVehicle =
         appliedFilters.kendaraan === "all" ||
         item.vehicle?.nama_kendaraan === appliedFilters.kendaraan;
 
-      const itemDate = item.tanggal_pinjam?.split("T")[0] ?? "";
-      const matchDate =
-        (!appliedDateFrom && !appliedDateTo) ||
-        (appliedDateFrom &&
-          appliedDateTo &&
-          itemDate >= appliedDateFrom &&
-          itemDate <= appliedDateTo) ||
-        (appliedDateFrom && !appliedDateTo && itemDate >= appliedDateFrom) ||
-        (!appliedDateFrom && appliedDateTo && itemDate <= appliedDateTo);
+      const itemDate = item.tanggal_pinjam?.slice(0, 10) ?? "";
 
-      return matchSearch && matchStatus && matchUnit && matchVehicle && matchDate;
+      const matchesStartDate =
+        !appliedDateFrom || itemDate >= appliedDateFrom;
+
+      const matchesEndDate =
+        !appliedDateTo || itemDate <= appliedDateTo;
+
+      return (
+        matchesSearch &&
+        matchesStatus &&
+        matchesUnit &&
+        matchesVehicle &&
+        matchesStartDate &&
+        matchesEndDate
+      );
     });
-  }, [data, searchTerm, appliedFilters, appliedDateFrom, appliedDateTo]);
+  }, [
+    data,
+    searchTerm,
+    appliedFilters,
+    appliedDateFrom,
+    appliedDateTo,
+  ]);
 
   const activeFilterCount =
     (appliedFilters.status !== "all" ? 1 : 0) +
     (appliedFilters.unitKerja !== "all" ? 1 : 0) +
     (appliedFilters.kendaraan !== "all" ? 1 : 0) +
     (appliedDateFrom || appliedDateTo ? 1 : 0) +
-    (searchTerm ? 1 : 0);
+    (searchTerm.trim() ? 1 : 0);
 
   const applyFilters = form.handleSubmit((values) => {
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      toast.error("Rentang tanggal tidak valid", {
+        description: "Tanggal awal tidak boleh melewati tanggal akhir.",
+      });
+      return;
+    }
+
     setAppliedFilters(values);
     setAppliedDateFrom(dateFrom);
     setAppliedDateTo(dateTo);
     setPage(1);
   });
 
-  const resetFilters = () => {
-    form.reset({ status: "all", unitKerja: "all", kendaraan: "all" });
+  const resetFilters = useCallback(() => {
+    form.reset({
+      status: "all",
+      unitKerja: "all",
+      kendaraan: "all",
+    });
+
     setDateFrom("");
     setDateTo("");
-    setAppliedFilters({ status: "all", unitKerja: "all", kendaraan: "all" });
+    setAppliedFilters({
+      status: "all",
+      unitKerja: "all",
+      kendaraan: "all",
+    });
     setAppliedDateFrom("");
     setAppliedDateTo("");
     setSearchTerm("");
     setPage(1);
-  };
+  }, [form]);
 
-  // ── Table (TanStack Table) ───────────────────────────────────────────────
+  // ── TABLE COLUMNS ─────────────────────────────────────────────────────────
 
   const columns = useMemo<ColumnDef<Booking>[]>(
     () => [
@@ -506,7 +719,10 @@ export default function LaporanClient() {
         accessorKey: "tanggal_pinjam",
         header: "Tanggal Pinjam",
         cell: ({ row }) => (
-          <span className="text-xs font-semibold" style={{ color: ITS.primary }}>
+          <span
+            className="text-xs font-semibold"
+            style={{ color: ITS.primary }}
+          >
             {formatDate(row.original.tanggal_pinjam)}
           </span>
         ),
@@ -539,7 +755,9 @@ export default function LaporanClient() {
               <p className="text-xs font-medium text-slate-900">
                 {row.original.vehicle.nama_kendaraan}
               </p>
-              <p className="text-[11px] text-slate-400">{row.original.vehicle.nomor_polisi}</p>
+              <p className="text-[11px] text-slate-400">
+                {row.original.vehicle.nomor_polisi}
+              </p>
             </div>
           ) : (
             <span className="text-xs text-slate-400">—</span>
@@ -558,19 +776,25 @@ export default function LaporanClient() {
         accessorKey: "tanggal_kembali",
         header: "Tgl Kembali",
         cell: ({ row }) => (
-          <span className="text-xs text-slate-500">{formatDate(row.original.tanggal_kembali)}</span>
+          <span className="text-xs text-slate-500">
+            {formatDate(row.original.tanggal_kembali)}
+          </span>
         ),
       },
       {
-        accessorKey: "status_booking",
+        accessorKey: "status",
         header: "Status",
-        cell: ({ row }) => <StatusBadge status={row.original.status_booking as LaporanStatus} />,
+        cell: ({ row }) => (
+          <StatusBadge status={row.original.status} />
+        ),
       },
       {
         id: "actions",
         header: "",
+        enableSorting: false,
         cell: () => (
           <Button
+            type="button"
             variant="ghost"
             size="icon"
             className="h-8 w-8 text-slate-400 hover:text-slate-700"
@@ -594,66 +818,207 @@ export default function LaporanClient() {
   });
 
   const sortedRows = table.getRowModel().rows;
-  const totalPages = Math.max(1, Math.ceil(sortedRows.length / PAGE_SIZE));
-  const pageRows = sortedRows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
-  // ── Export: business logic unchanged, only wrapped with confirm/progress UI ──
+  const totalPages = Math.max(
+    1,
+    Math.ceil(sortedRows.length / PAGE_SIZE)
+  );
 
-  const handleExportPDF = () => {
-    if (filteredData.length === 0) return;
+  const pageRows = sortedRows.slice(
+    (page - 1) * PAGE_SIZE,
+    page * PAGE_SIZE
+  );
+
+  const visiblePageNumbers = useMemo(() => {
+    const start = Math.max(
+      1,
+      Math.min(page - 2, totalPages - 4)
+    );
+
+    const end = Math.min(totalPages, start + 4);
+
+    return Array.from(
+      { length: end - start + 1 },
+      (_, index) => start + index
+    );
+  }, [page, totalPages]);
+
+  useEffect(() => {
+    setPage((currentPage) =>
+      Math.min(Math.max(currentPage, 1), totalPages)
+    );
+  }, [totalPages]);
+
+  // ── EXPORT PDF ────────────────────────────────────────────────────────────
+
+  const handleExportPDF = useCallback(() => {
+    if (filteredData.length === 0) {
+      throw new Error("Tidak ada data untuk diexport.");
+    }
 
     const rows = filteredData
       .map(
         (item) => `
-      <tr>
-        <td>${item.id}</td>
-        <td>${item.nama ?? "-"}</td>
-        <td>${item.nrp ?? "-"}</td>
-        <td>${item.unit_kerja ?? "-"}</td>
-        <td>${item.vehicle?.nama_kendaraan ?? "-"} (${item.vehicle?.nomor_polisi ?? "-"})</td>
-        <td>${formatDate(item.tanggal_pinjam)}</td>
-        <td>${formatDate(item.tanggal_kembali)}</td>
-        <td>${item.keperluan ?? "-"}</td>
-        <td>${item.status_booking}</td>
-      </tr>
-    `
+          <tr>
+            <td>${escapeHtml(item.id)}</td>
+            <td>${escapeHtml(item.nama)}</td>
+            <td>${escapeHtml(item.nrp)}</td>
+            <td>${escapeHtml(item.unit_kerja)}</td>
+            <td>${escapeHtml(getVehicleName(item))} (${escapeHtml(getVehiclePlate(item))})</td>
+            <td>${escapeHtml(formatDate(item.tanggal_pinjam))}</td>
+            <td>${escapeHtml(formatDate(item.tanggal_kembali))}</td>
+            <td>${escapeHtml(item.keperluan)}</td>
+            <td>${escapeHtml(getStatusLabel(item.status))}</td>
+          </tr>
+        `
       )
       .join("");
 
-    const html = `<!DOCTYPE html>
-    <html><head><title>Laporan Peminjaman Kendaraan</title>
-    <style>
-      body{font-family:Arial,sans-serif;padding:24px;font-size:12px;color:#1a1a1a}
-      h1{font-size:18px;margin-bottom:4px;color:#005BAC}
-      .subtitle{color:#666;margin-bottom:16px;font-size:11px}
-      table{width:100%;border-collapse:collapse;margin-top:12px}
-      th{background:#EEF4FB;text-align:left;padding:8px 10px;border:1px solid #e2e8f0;font-size:10px;text-transform:uppercase;letter-spacing:0.5px}
-      td{padding:8px 10px;border:1px solid #e2e8f0;font-size:11px}
-      tr:nth-child(even){background:#f8fafc}
-      .footer{margin-top:16px;font-size:10px;color:#999;border-top:1px solid #eee;padding-top:12px}
-    </style></head>
-    <body>
-      <h1>Laporan Peminjaman Kendaraan</h1>
-      <p class="subtitle">Dicetak: ${new Date().toLocaleString("id-ID")} · Total: ${filteredData.length} data</p>
-      <table><thead><tr>
-        <th>ID</th><th>Nama</th><th>NRP</th><th>Unit Kerja</th><th>Kendaraan</th>
-        <th>Tgl Pinjam</th><th>Tgl Kembali</th><th>Keperluan</th><th>Status</th>
-      </tr></thead><tbody>${rows}</tbody></table>
-      <div class="footer">Laporan generated by MyTransportasi BMA ITS</div>
-    </body></html>`;
+    const generatedAt = new Date().toLocaleString("id-ID");
 
-    const win = window.open("", "_blank");
-    if (win) {
-      win.document.write(html);
-      win.document.close();
-      win.print();
-    } else {
+    const html = `<!DOCTYPE html>
+      <html lang="id">
+        <head>
+          <meta charset="UTF-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+          <title>Laporan Peminjaman Kendaraan</title>
+          <style>
+            @page {
+              size: landscape;
+              margin: 14mm;
+            }
+
+            * {
+              box-sizing: border-box;
+            }
+
+            body {
+              font-family: Arial, sans-serif;
+              padding: 12px;
+              font-size: 12px;
+              color: #1a1a1a;
+            }
+
+            h1 {
+              font-size: 18px;
+              margin-bottom: 4px;
+              color: #005BAC;
+            }
+
+            .subtitle {
+              color: #666;
+              margin-bottom: 16px;
+              font-size: 11px;
+            }
+
+            table {
+              width: 100%;
+              border-collapse: collapse;
+              margin-top: 12px;
+            }
+
+            th {
+              background: #EEF4FB;
+              color: #005BAC;
+              text-align: left;
+              padding: 8px 10px;
+              border: 1px solid #e2e8f0;
+              font-size: 10px;
+              text-transform: uppercase;
+              letter-spacing: 0.5px;
+            }
+
+            td {
+              padding: 8px 10px;
+              border: 1px solid #e2e8f0;
+              font-size: 11px;
+              vertical-align: top;
+            }
+
+            tr:nth-child(even) {
+              background: #f8fafc;
+            }
+
+            .footer {
+              margin-top: 16px;
+              font-size: 10px;
+              color: #999;
+              border-top: 1px solid #eee;
+              padding-top: 12px;
+            }
+
+            @media print {
+              body {
+                padding: 0;
+              }
+
+              thead {
+                display: table-header-group;
+              }
+
+              tr {
+                page-break-inside: avoid;
+              }
+            }
+          </style>
+        </head>
+
+        <body>
+          <h1>Laporan Peminjaman Kendaraan</h1>
+
+          <p class="subtitle">
+            Dicetak: ${escapeHtml(generatedAt)}
+            · Total: ${filteredData.length} data
+          </p>
+
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Nama</th>
+                <th>NRP</th>
+                <th>Unit Kerja</th>
+                <th>Kendaraan</th>
+                <th>Tgl Pinjam</th>
+                <th>Tgl Kembali</th>
+                <th>Keperluan</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+
+            <tbody>
+              ${rows}
+            </tbody>
+          </table>
+
+          <div class="footer">
+            Laporan generated by MyTransportasi BMA ITS
+          </div>
+        </body>
+      </html>`;
+
+    const printWindow = window.open("", "_blank");
+
+    if (!printWindow) {
       throw new Error("Popup diblokir oleh browser.");
     }
-  };
 
-  const handleExportExcel = () => {
-    if (filteredData.length === 0) return;
+    printWindow.document.open();
+    printWindow.document.write(html);
+    printWindow.document.close();
+
+    printWindow.onload = () => {
+      printWindow.focus();
+      printWindow.print();
+    };
+  }, [filteredData]);
+
+  // ── EXPORT EXCEL ──────────────────────────────────────────────────────────
+
+  const handleExportExcel = useCallback(() => {
+    if (filteredData.length === 0) {
+      throw new Error("Tidak ada data untuk diexport.");
+    }
 
     const generatedAt = new Date().toLocaleString("id-ID");
 
@@ -665,33 +1030,69 @@ export default function LaporanClient() {
     } as const;
 
     const titleStyle = {
-      font: { bold: true, sz: 16, color: { rgb: "FFFFFF" } },
-      fill: { fgColor: { rgb: ITS_HEX.primary } },
-      alignment: { horizontal: "center", vertical: "center" },
+      font: {
+        bold: true,
+        sz: 16,
+        color: { rgb: "FFFFFF" },
+      },
+      fill: {
+        fgColor: { rgb: ITS_HEX.primary },
+      },
+      alignment: {
+        horizontal: "center",
+        vertical: "center",
+      },
     } as const;
 
     const subtitleStyle = {
-      font: { italic: true, sz: 10, color: { rgb: "FFFFFF" } },
-      fill: { fgColor: { rgb: ITS_HEX.primary } },
-      alignment: { horizontal: "center", vertical: "center" },
+      font: {
+        italic: true,
+        sz: 10,
+        color: { rgb: "FFFFFF" },
+      },
+      fill: {
+        fgColor: { rgb: ITS_HEX.primary },
+      },
+      alignment: {
+        horizontal: "center",
+        vertical: "center",
+      },
     } as const;
 
     const headerStyle = {
-      font: { bold: true, sz: 10, color: { rgb: "FFFFFF" } },
-      fill: { fgColor: { rgb: ITS_HEX.primary } },
-      alignment: { horizontal: "center", vertical: "center", wrapText: true },
+      font: {
+        bold: true,
+        sz: 10,
+        color: { rgb: "FFFFFF" },
+      },
+      fill: {
+        fgColor: { rgb: ITS_HEX.primary },
+      },
+      alignment: {
+        horizontal: "center",
+        vertical: "center",
+        wrapText: true,
+      },
       border: thinBorder,
     } as const;
 
-    const bodyStyle = (zebra: boolean) =>
-      ({
-        font: { sz: 10, color: { rgb: "1F2937" } },
-        fill: zebra ? { fgColor: { rgb: "F1F5F9" } } : undefined,
-        alignment: { vertical: "center", wrapText: true },
-        border: thinBorder,
-      }) as const;
+    const bodyStyle = (zebra: boolean) => ({
+      font: {
+        sz: 10,
+        color: { rgb: "1F2937" },
+      },
+      fill: zebra
+        ? { fgColor: { rgb: "F1F5F9" } }
+        : undefined,
+      alignment: {
+        vertical: "center",
+        wrapText: true,
+      },
+      border: thinBorder,
+    });
 
-    const ringkasanAOA: (string | number)[][] = [
+    // Ringkasan sheet.
+    const summaryRows: (string | number)[][] = [
       ["LAPORAN PEMINJAMAN KENDARAAN"],
       ["Institut Teknologi Sepuluh Nopember — MyTransportasi BMA ITS"],
       [],
@@ -704,26 +1105,64 @@ export default function LaporanClient() {
       ["Dicetak", generatedAt],
       ["Total Data (sesuai filter)", filteredData.length],
     ];
-    const wsRingkasan = XLSX.utils.aoa_to_sheet(ringkasanAOA);
-    wsRingkasan["!cols"] = [{ wch: 26 }, { wch: 24 }];
-    wsRingkasan["!merges"] = [
+
+    const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
+
+    wsSummary["!cols"] = [
+      { wch: 26 },
+      { wch: 24 },
+    ];
+
+    wsSummary["!merges"] = [
       { s: { r: 0, c: 0 }, e: { r: 0, c: 1 } },
       { s: { r: 1, c: 0 }, e: { r: 1, c: 1 } },
     ];
-    if (wsRingkasan["A1"]) wsRingkasan["A1"].s = titleStyle;
-    if (wsRingkasan["A2"]) wsRingkasan["A2"].s = subtitleStyle;
-    if (wsRingkasan["A4"])
-      wsRingkasan["A4"].s = { font: { bold: true, sz: 11, color: { rgb: ITS_HEX.primary } } };
+
+    if (wsSummary["A1"]) {
+      wsSummary["A1"].s = titleStyle;
+    }
+
+    if (wsSummary["A2"]) {
+      wsSummary["A2"].s = subtitleStyle;
+    }
+
+    if (wsSummary["A4"]) {
+      wsSummary["A4"].s = {
+        font: {
+          bold: true,
+          sz: 11,
+          color: { rgb: ITS_HEX.primary },
+        },
+      };
+    }
+
     const summaryLabelRows = [5, 6, 7, 8, 10, 11];
-    summaryLabelRows.forEach((r) => {
-      const labelCell = `A${r}`;
-      const valueCell = `B${r}`;
-      if (wsRingkasan[labelCell])
-        wsRingkasan[labelCell].s = { font: { sz: 10, color: { rgb: "374151" } } };
-      if (wsRingkasan[valueCell])
-        wsRingkasan[valueCell].s = { font: { bold: true, sz: 10, color: { rgb: "111827" } } };
+
+    summaryLabelRows.forEach((rowNumber) => {
+      const labelCell = `A${rowNumber}`;
+      const valueCell = `B${rowNumber}`;
+
+      if (wsSummary[labelCell]) {
+        wsSummary[labelCell].s = {
+          font: {
+            sz: 10,
+            color: { rgb: "374151" },
+          },
+        };
+      }
+
+      if (wsSummary[valueCell]) {
+        wsSummary[valueCell].s = {
+          font: {
+            bold: true,
+            sz: 10,
+            color: { rgb: "111827" },
+          },
+        };
+      }
     });
 
+    // Log peminjaman sheet.
     const header = [
       "No",
       "Tanggal Pinjam",
@@ -736,27 +1175,34 @@ export default function LaporanClient() {
       "Keperluan",
       "Status",
     ];
-    const bodyRows = filteredData.map((item, i) => [
-      i + 1,
-      formatDate(item.tanggal_pinjam),
-      item.nama ?? "-",
-      item.nrp ?? "-",
-      item.unit_kerja ?? "-",
-      item.vehicle?.nama_kendaraan ?? "-",
-      item.vehicle?.nomor_polisi ?? "-",
-      formatDate(item.tanggal_kembali),
-      item.keperluan ?? "-",
-      STATUS_META[item.status_booking as LaporanStatus]?.label ?? String(item.status_booking),
-    ]);
 
-    const logAOA: (string | number)[][] = [
+    const bodyRows: (string | number)[][] = filteredData.map(
+      (item, index) => [
+        index + 1,
+        formatDate(item.tanggal_pinjam),
+        item.nama ?? "-",
+        String(item.nrp ?? "-"),
+        item.unit_kerja ?? "-",
+        getVehicleName(item),
+        getVehiclePlate(item),
+        formatDate(item.tanggal_kembali),
+        item.keperluan ?? "-",
+        getStatusLabel(item.status),
+      ]
+    );
+
+    const logRows: (string | number)[][] = [
       ["LOG PEMINJAMAN KENDARAAN"],
-      [`Dicetak: ${generatedAt}  |  Total data: ${filteredData.length}`],
+      [
+        `Dicetak: ${generatedAt}  |  Total data: ${filteredData.length}`,
+      ],
       [],
       header,
       ...bodyRows,
     ];
-    const wsLog = XLSX.utils.aoa_to_sheet(logAOA);
+
+    const wsLog = XLSX.utils.aoa_to_sheet(logRows);
+
     wsLog["!cols"] = [
       { wch: 5 },
       { wch: 14 },
@@ -769,113 +1215,249 @@ export default function LaporanClient() {
       { wch: 26 },
       { wch: 14 },
     ];
-    wsLog["!merges"] = [
-      { s: { r: 0, c: 0 }, e: { r: 0, c: header.length - 1 } },
-      { s: { r: 1, c: 0 }, e: { r: 1, c: header.length - 1 } },
-    ];
-    if (wsLog["A1"]) wsLog["A1"].s = titleStyle;
-    if (wsLog["A2"]) wsLog["A2"].s = subtitleStyle;
 
-    const HEADER_ROW = 3;
-    for (let c = 0; c < header.length; c++) {
-      const cellRef = XLSX.utils.encode_cell({ r: HEADER_ROW, c });
-      if (wsLog[cellRef]) wsLog[cellRef].s = headerStyle;
+    wsLog["!merges"] = [
+      {
+        s: { r: 0, c: 0 },
+        e: { r: 0, c: header.length - 1 },
+      },
+      {
+        s: { r: 1, c: 0 },
+        e: { r: 1, c: header.length - 1 },
+      },
+    ];
+
+    if (wsLog["A1"]) {
+      wsLog["A1"].s = titleStyle;
     }
-    for (let r = 0; r < bodyRows.length; r++) {
-      const excelRow = HEADER_ROW + 1 + r;
-      const zebra = r % 2 === 1;
-      for (let c = 0; c < header.length; c++) {
-        const cellRef = XLSX.utils.encode_cell({ r: excelRow, c });
+
+    if (wsLog["A2"]) {
+      wsLog["A2"].s = subtitleStyle;
+    }
+
+    const headerRowIndex = 3;
+
+    for (let columnIndex = 0; columnIndex < header.length; columnIndex++) {
+      const cellRef = XLSX.utils.encode_cell({
+        r: headerRowIndex,
+        c: columnIndex,
+      });
+
+      if (wsLog[cellRef]) {
+        wsLog[cellRef].s = headerStyle;
+      }
+    }
+
+    for (let rowIndex = 0; rowIndex < bodyRows.length; rowIndex++) {
+      const excelRow = headerRowIndex + 1 + rowIndex;
+      const zebra = rowIndex % 2 === 1;
+
+      for (
+        let columnIndex = 0;
+        columnIndex < header.length;
+        columnIndex++
+      ) {
+        const cellRef = XLSX.utils.encode_cell({
+          r: excelRow,
+          c: columnIndex,
+        });
+
         if (!wsLog[cellRef]) continue;
+
         wsLog[cellRef].s = bodyStyle(zebra);
       }
-      const statusCellRef = XLSX.utils.encode_cell({ r: excelRow, c: header.length - 1 });
-      const rawStatus = filteredData[r]?.status_booking as LaporanStatus | undefined;
+
+      const statusCellRef = XLSX.utils.encode_cell({
+        r: excelRow,
+        c: header.length - 1,
+      });
+
+      const rawStatus = filteredData[rowIndex]?.status;
+
       if (wsLog[statusCellRef] && rawStatus) {
         wsLog[statusCellRef].s = {
           ...bodyStyle(zebra),
-          font: { bold: true, sz: 10, color: { rgb: STATUS_META[rawStatus].hex } },
-          alignment: { horizontal: "center", vertical: "center" },
+          font: {
+            bold: true,
+            sz: 10,
+            color: {
+              rgb: STATUS_META[rawStatus].hex,
+            },
+          },
+          alignment: {
+            horizontal: "center",
+            vertical: "center",
+          },
         };
       }
     }
 
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, wsRingkasan, "Ringkasan");
-    XLSX.utils.book_append_sheet(wb, wsLog, "Log Peminjaman");
+    const workbook = XLSX.utils.book_new();
+
+    XLSX.utils.book_append_sheet(
+      workbook,
+      wsSummary,
+      "Ringkasan"
+    );
+
+    XLSX.utils.book_append_sheet(
+      workbook,
+      wsLog,
+      "Log Peminjaman"
+    );
 
     const fileDate = new Date().toISOString().slice(0, 10);
-    XLSX.writeFile(wb, `laporan-peminjaman-kendaraan-${fileDate}.xlsx`);
-  };
 
-  // ── Export flow orchestration (confirm → progress → success/error) ──────
+    XLSX.writeFile(
+      workbook,
+      `laporan-peminjaman-kendaraan-${fileDate}.xlsx`
+    );
+  }, [filteredData, stats]);
 
-  const openExportConfirm = (format: ExportFormat) => {
-    if (filteredData.length === 0) return;
-    setExportFormat(format);
-    setExportErrorMsg("");
-    setExportStage("confirm");
-  };
+  // ── EXPORT FLOW ───────────────────────────────────────────────────────────
 
-  const runExport = async () => {
+  const openExportConfirm = useCallback(
+    (format: ExportFormat) => {
+      if (filteredData.length === 0) return;
+
+      setExportFormat(format);
+      setExportErrorMsg("");
+      setExportStage("confirm");
+    },
+    [filteredData.length]
+  );
+
+  const runExport = useCallback(async () => {
     if (!exportFormat) return;
+
     try {
       setExportStage("fetching");
-      await new Promise((r) => setTimeout(r, 300));
-      setExportStage("building");
-      await new Promise((r) => setTimeout(r, 350));
 
-      if (exportFormat === "excel") handleExportExcel();
-      else handleExportPDF();
+      await new Promise<void>((resolve) =>
+        window.setTimeout(resolve, 250)
+      );
+
+      setExportStage("building");
+
+      await new Promise<void>((resolve) =>
+        window.setTimeout(resolve, 250)
+      );
+
+      if (exportFormat === "excel") {
+        handleExportExcel();
+      } else {
+        handleExportPDF();
+      }
 
       setExportStage("preparing");
-      await new Promise((r) => setTimeout(r, 250));
+
+      await new Promise<void>((resolve) =>
+        window.setTimeout(resolve, 200)
+      );
+
       setExportStage("done");
+
       toast.success("Laporan berhasil diexport.");
-      setTimeout(() => setExportStage("idle"), 900);
-    } catch (err) {
-      setExportErrorMsg(err instanceof Error ? err.message : "Terjadi kesalahan saat export.");
+
+      window.setTimeout(() => {
+        setExportStage("idle");
+        setExportFormat(null);
+      }, 900);
+    } catch (exportError) {
+      setExportErrorMsg(
+        exportError instanceof Error
+          ? exportError.message
+          : "Terjadi kesalahan saat export."
+      );
+
       setExportStage("error");
     }
-  };
+  }, [exportFormat, handleExportExcel, handleExportPDF]);
 
-  const closeExportDialog = () => {
-    if (exportStage === "fetching" || exportStage === "building" || exportStage === "preparing") {
-      return; // don't allow closing mid-export
-    }
+  const closeExportDialog = useCallback(() => {
+    const isExporting =
+      exportStage === "fetching" ||
+      exportStage === "building" ||
+      exportStage === "preparing";
+
+    if (isExporting) return;
+
     setExportStage("idle");
     setExportFormat(null);
-  };
+    setExportErrorMsg("");
+  }, [exportStage]);
 
-  const filterSummaryChips: string[] = [];
-  if (appliedFilters.status !== "all") filterSummaryChips.push(STATUS_META[appliedFilters.status as LaporanStatus].label);
-  if (appliedFilters.unitKerja !== "all") filterSummaryChips.push(appliedFilters.unitKerja);
-  if (appliedFilters.kendaraan !== "all") filterSummaryChips.push(appliedFilters.kendaraan);
-  if (appliedDateFrom || appliedDateTo)
-    filterSummaryChips.push(
-      `${appliedDateFrom ? formatDate(appliedDateFrom) : "Awal"} – ${appliedDateTo ? formatDate(appliedDateTo) : "Sekarang"}`
-    );
-  if (searchTerm) filterSummaryChips.push(`"${searchTerm}"`);
+  // ── FILTER SUMMARY ────────────────────────────────────────────────────────
 
+  const filterSummaryChips = useMemo(() => {
+    const chips: string[] = [];
+
+    if (appliedFilters.status !== "all") {
+      chips.push(STATUS_META[appliedFilters.status].label);
+    }
+
+    if (appliedFilters.unitKerja !== "all") {
+      chips.push(appliedFilters.unitKerja);
+    }
+
+    if (appliedFilters.kendaraan !== "all") {
+      chips.push(appliedFilters.kendaraan);
+    }
+
+    if (appliedDateFrom || appliedDateTo) {
+      chips.push(
+        `${appliedDateFrom ? formatDate(appliedDateFrom) : "Awal"} – ${
+          appliedDateTo ? formatDate(appliedDateTo) : "Sekarang"
+        }`
+      );
+    }
+
+    if (searchTerm.trim()) {
+      chips.push(`"${searchTerm.trim()}"`);
+    }
+
+    return chips;
+  }, [
+    appliedFilters,
+    appliedDateFrom,
+    appliedDateTo,
+    searchTerm,
+  ]);
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // RENDER
   // ─────────────────────────────────────────────────────────────────────────
 
   return (
     <TooltipProvider delayDuration={200}>
       <div className="min-h-screen w-full bg-[#F8FAFC] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         <div className="mx-auto max-w-[1400px] space-y-6">
-          {/* ── Header ─────────────────────────────────────────────────── */}
+          {/* HEADER */}
           <div className="space-y-1">
-            <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-slate-400">
+            <nav
+              aria-label="Breadcrumb"
+              className="flex items-center gap-1.5 text-xs text-slate-400"
+            >
               <span>Dashboard</span>
-              <ChevronRight className="h-3 w-3" aria-hidden="true" />
-              <span className="font-medium" style={{ color: ITS.primary }}>
+              <ChevronRight
+                className="h-3 w-3"
+                aria-hidden="true"
+              />
+              <span
+                className="font-medium"
+                style={{ color: ITS.primary }}
+              >
                 Export Laporan
               </span>
             </nav>
+
             <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
               <div>
                 <div className="flex items-center gap-2.5">
-                  <h1 className="text-2xl font-bold tracking-tight text-slate-900">Export Laporan</h1>
+                  <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                    Export Laporan
+                  </h1>
+
                   {!loading && (
                     <Badge
                       variant="outline"
@@ -885,11 +1467,15 @@ export default function LaporanClient() {
                     </Badge>
                   )}
                 </div>
+
                 <p className="mt-1 text-sm text-slate-500">
-                  Filter, pratinjau, dan unduh laporan peminjaman kendaraan BMA ITS.
+                  Filter, pratinjau, dan unduh laporan peminjaman
+                  kendaraan BMA ITS.
                 </p>
               </div>
+
               <Button
+                type="button"
                 variant="outline"
                 size="sm"
                 onClick={() => void fetchData(false)}
@@ -897,7 +1483,10 @@ export default function LaporanClient() {
                 className="gap-2"
               >
                 <Loader2
-                  className={cn("h-3.5 w-3.5", isRefreshing && "animate-spin")}
+                  className={cn(
+                    "h-3.5 w-3.5",
+                    isRefreshing && "animate-spin"
+                  )}
                   aria-hidden="true"
                 />
                 Perbarui data
@@ -905,7 +1494,7 @@ export default function LaporanClient() {
             </div>
           </div>
 
-          {/* ── Error banner ───────────────────────────────────────────── */}
+          {/* ERROR BANNER */}
           <AnimatePresence>
             {error && (
               <motion.div
@@ -916,13 +1505,18 @@ export default function LaporanClient() {
                 className="flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
               >
                 <span className="flex items-center gap-2">
-                  <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <AlertTriangle
+                    className="h-4 w-4 shrink-0"
+                    aria-hidden="true"
+                  />
                   {error}
                 </span>
+
                 <Button
+                  type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={() => fetchData(true)}
+                  onClick={() => void fetchData(true)}
                   className="h-7 text-red-700 hover:bg-red-100"
                 >
                   Coba Lagi
@@ -931,7 +1525,7 @@ export default function LaporanClient() {
             )}
           </AnimatePresence>
 
-          {/* ── Stat cards ─────────────────────────────────────────────── */}
+          {/* STATISTICS */}
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <StatCard
               label="Total Peminjaman"
@@ -941,6 +1535,7 @@ export default function LaporanClient() {
               loading={loading}
               accent={ITS.primary}
             />
+
             <StatCard
               label="Disetujui"
               value={stats.disetujui}
@@ -949,6 +1544,7 @@ export default function LaporanClient() {
               loading={loading}
               accent="#0F9D58"
             />
+
             <StatCard
               label="Menunggu Persetujuan"
               value={stats.menunggu}
@@ -957,6 +1553,7 @@ export default function LaporanClient() {
               loading={loading}
               accent="#B45309"
             />
+
             <StatCard
               label="Ditolak"
               value={stats.ditolak}
@@ -968,33 +1565,52 @@ export default function LaporanClient() {
           </div>
 
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
-            {/* ── Left column: filters + table ────────────────────────── */}
+            {/* LEFT COLUMN */}
             <div className="min-w-0 space-y-6">
-              {/* Filter panel */}
+              {/* FILTER PANEL */}
               <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
                 <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
-                  <ListFilter className="h-4 w-4" style={{ color: ITS.primary }} aria-hidden="true" />
-                  <h2 className="text-sm font-semibold text-slate-900">Filter Laporan</h2>
+                  <ListFilter
+                    className="h-4 w-4"
+                    style={{ color: ITS.primary }}
+                    aria-hidden="true"
+                  />
+
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    Filter Laporan
+                  </h2>
+
                   {activeFilterCount > 0 && (
-                    <Badge className="ml-1 h-5 px-1.5 text-[10px]" style={{ backgroundColor: ITS.primary }}>
+                    <Badge
+                      className="ml-1 h-5 px-1.5 text-[10px]"
+                      style={{ backgroundColor: ITS.primary }}
+                    >
                       {activeFilterCount} aktif
                     </Badge>
                   )}
                 </div>
 
-                <form onSubmit={applyFilters} className="space-y-4 px-5 py-4">
+                <form
+                  onSubmit={applyFilters}
+                  className="space-y-4 px-5 py-4"
+                >
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {/* SEARCH */}
                     <div className="space-y-1.5 sm:col-span-2 lg:col-span-1">
-                      <label className="text-xs font-medium text-slate-600">Kata Kunci</label>
+                      <label className="text-xs font-medium text-slate-600">
+                        Kata Kunci
+                      </label>
+
                       <div className="relative">
                         <Search
                           className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
                           aria-hidden="true"
                         />
+
                         <Input
                           value={searchTerm}
-                          onChange={(e) => {
-                            setSearchTerm(e.target.value);
+                          onChange={(event) => {
+                            setSearchTerm(event.target.value);
                             setPage(1);
                           }}
                           placeholder="Nama, NRP, kendaraan..."
@@ -1004,66 +1620,120 @@ export default function LaporanClient() {
                       </div>
                     </div>
 
+                    {/* STATUS */}
                     <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-slate-600">Status Peminjaman</label>
+                      <label className="text-xs font-medium text-slate-600">
+                        Status Peminjaman
+                      </label>
+
                       <Select
                         value={form.watch("status")}
-                        onValueChange={(v) => form.setValue("status", v as StatusFilter)}
+                        onValueChange={(value) =>
+                          form.setValue(
+                            "status",
+                            value as StatusFilter
+                          )
+                        }
                       >
-                        <SelectTrigger className="h-10" aria-label="Filter status peminjaman">
+                        <SelectTrigger
+                          className="h-10"
+                          aria-label="Filter status peminjaman"
+                        >
                           <SelectValue />
                         </SelectTrigger>
+
                         <SelectContent>
-                          <SelectItem value="all">Semua Status</SelectItem>
-                          <SelectItem value="disetujui">Disetujui</SelectItem>
-                          <SelectItem value="menunggu">Menunggu</SelectItem>
-                          <SelectItem value="ditolak">Ditolak</SelectItem>
+                          <SelectItem value="all">
+                            Semua Status
+                          </SelectItem>
+                          <SelectItem value="disetujui">
+                            Disetujui
+                          </SelectItem>
+                          <SelectItem value="menunggu">
+                            Menunggu
+                          </SelectItem>
+                          <SelectItem value="ditolak">
+                            Ditolak
+                          </SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
 
+                    {/* UNIT */}
                     <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-slate-600">Unit/Fakultas</label>
+                      <label className="text-xs font-medium text-slate-600">
+                        Unit/Fakultas
+                      </label>
+
                       <Select
                         value={form.watch("unitKerja")}
-                        onValueChange={(v) => form.setValue("unitKerja", v)}
+                        onValueChange={(value) =>
+                          form.setValue("unitKerja", value)
+                        }
                       >
-                        <SelectTrigger className="h-10" aria-label="Filter unit atau fakultas">
+                        <SelectTrigger
+                          className="h-10"
+                          aria-label="Filter unit atau fakultas"
+                        >
                           <SelectValue />
                         </SelectTrigger>
+
                         <SelectContent>
-                          <SelectItem value="all">Semua Unit</SelectItem>
-                          {unitOptions.map((u) => (
-                            <SelectItem key={u} value={u}>
-                              {u}
+                          <SelectItem value="all">
+                            Semua Unit
+                          </SelectItem>
+
+                          {unitOptions.map((unit) => (
+                            <SelectItem key={unit} value={unit}>
+                              {unit}
                             </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
                     </div>
 
+                    {/* VEHICLE */}
                     <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-slate-600">Kendaraan</label>
+                      <label className="text-xs font-medium text-slate-600">
+                        Kendaraan
+                      </label>
+
                       <Select
                         value={form.watch("kendaraan")}
-                        onValueChange={(v) => form.setValue("kendaraan", v)}
+                        onValueChange={(value) =>
+                          form.setValue("kendaraan", value)
+                        }
                       >
-                        <SelectTrigger className="h-10" aria-label="Filter kendaraan">
+                        <SelectTrigger
+                          className="h-10"
+                          aria-label="Filter kendaraan"
+                        >
                           <SelectValue />
                         </SelectTrigger>
+
                         <SelectContent>
-                          <SelectItem value="all">Semua Kendaraan</SelectItem>
-                          {vehicleOptions.map((v) => (
-                            <SelectItem key={v} value={v}>
-                              {v}
+                          <SelectItem value="all">
+                            Semua Kendaraan
+                          </SelectItem>
+
+                          {vehicleOptions.map((vehicle) => (
+                            <SelectItem
+                              key={vehicle}
+                              value={vehicle}
+                            >
+                              {vehicle}
                             </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
                     </div>
 
+                    {/* DATE FROM */}
                     <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-slate-600">Dari Tanggal</label>
+                      <label className="text-xs font-medium text-slate-600">
+                        Dari Tanggal
+                      </label>
+
                       <DateField
                         label="Dari tanggal"
                         value={dateFrom}
@@ -1072,8 +1742,12 @@ export default function LaporanClient() {
                       />
                     </div>
 
+                    {/* DATE TO */}
                     <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-slate-600">Sampai Tanggal</label>
+                      <label className="text-xs font-medium text-slate-600">
+                        Sampai Tanggal
+                      </label>
+
                       <DateField
                         label="Sampai tanggal"
                         value={dateTo}
@@ -1089,22 +1763,37 @@ export default function LaporanClient() {
                       className="gap-2 text-white"
                       style={{ backgroundColor: ITS.primary }}
                     >
-                      <ListFilter className="h-3.5 w-3.5" aria-hidden="true" />
+                      <ListFilter
+                        className="h-3.5 w-3.5"
+                        aria-hidden="true"
+                      />
                       Terapkan Filter
                     </Button>
-                    <Button type="button" variant="outline" onClick={resetFilters} className="gap-2">
-                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={resetFilters}
+                      className="gap-2"
+                    >
+                      <RotateCcw
+                        className="h-3.5 w-3.5"
+                        aria-hidden="true"
+                      />
                       Reset Filter
                     </Button>
                   </div>
                 </form>
               </div>
 
-              {/* Preview table */}
+              {/* TABLE PREVIEW */}
               <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
                 <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
                   <div>
-                    <h2 className="text-sm font-semibold text-slate-900">Pratinjau Data</h2>
+                    <h2 className="text-sm font-semibold text-slate-900">
+                      Pratinjau Data
+                    </h2>
+
                     <p className="mt-0.5 text-xs text-slate-400">
                       {filteredData.length} dari {data.length} total data
                     </p>
@@ -1114,47 +1803,78 @@ export default function LaporanClient() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
-                      <tr
-                        className="sticky top-0 z-10 text-[11px] font-semibold uppercase tracking-wide"
-                        style={{ backgroundColor: ITS.bgTint, color: ITS.primary }}
-                      >
-                        {table.getHeaderGroups()[0].headers.map((h) => {
-                          const canSort = h.column.getCanSort();
-                          const sortDir = h.column.getIsSorted();
-                          return (
-                            <th key={h.id} className="px-4 py-3 text-left sm:px-5">
-                              {h.isPlaceholder ? null : (
-                                <button
-                                  type="button"
-                                  onClick={h.column.getToggleSortingHandler()}
-                                  disabled={!canSort}
-                                  className={cn(
-                                    "inline-flex items-center gap-1",
-                                    canSort && "cursor-pointer select-none"
-                                  )}
-                                >
-                                  {flexRender(h.column.columnDef.header, h.getContext())}
-                                  {canSort &&
-                                    (sortDir === "asc" ? (
-                                      <ChevronUp className="h-3 w-3" aria-hidden="true" />
-                                    ) : sortDir === "desc" ? (
-                                      <ChevronDown className="h-3 w-3" aria-hidden="true" />
-                                    ) : (
-                                      <ChevronsUpDown className="h-3 w-3 opacity-40" aria-hidden="true" />
-                                    ))}
-                                </button>
-                              )}
-                            </th>
-                          );
-                        })}
-                      </tr>
+                      {table.getHeaderGroups().map((headerGroup) => (
+                        <tr
+                          key={headerGroup.id}
+                          className="sticky top-0 z-10 text-[11px] font-semibold uppercase tracking-wide"
+                          style={{
+                            backgroundColor: ITS.bgTint,
+                            color: ITS.primary,
+                          }}
+                        >
+                          {headerGroup.headers.map((header) => {
+                            const canSort =
+                              header.column.getCanSort();
+
+                            const sortDirection =
+                              header.column.getIsSorted();
+
+                            return (
+                              <th
+                                key={header.id}
+                                className="px-4 py-3 text-left sm:px-5"
+                              >
+                                {header.isPlaceholder ? null : (
+                                  <button
+                                    type="button"
+                                    onClick={header.column.getToggleSortingHandler()}
+                                    disabled={!canSort}
+                                    className={cn(
+                                      "inline-flex items-center gap-1",
+                                      canSort &&
+                                        "cursor-pointer select-none"
+                                    )}
+                                  >
+                                    {flexRender(
+                                      header.column.columnDef.header,
+                                      header.getContext()
+                                    )}
+
+                                    {canSort &&
+                                      (sortDirection === "asc" ? (
+                                        <ChevronUp
+                                          className="h-3 w-3"
+                                          aria-hidden="true"
+                                        />
+                                      ) : sortDirection === "desc" ? (
+                                        <ChevronDown
+                                          className="h-3 w-3"
+                                          aria-hidden="true"
+                                        />
+                                      ) : (
+                                        <ChevronsUpDown
+                                          className="h-3 w-3 opacity-40"
+                                          aria-hidden="true"
+                                        />
+                                      ))}
+                                  </button>
+                                )}
+                              </th>
+                            );
+                          })}
+                        </tr>
+                      ))}
                     </thead>
+
                     <tbody className="divide-y divide-slate-100">
                       {loading ? (
-                        Array.from({ length: 5 }).map((_, i) => (
-                          <tr key={i}>
-                            {columns.map((_, j) => (
-                              <td key={j} className="px-4 py-4 sm:px-5">
+                        Array.from({ length: 5 }).map((_, rowIndex) => (
+                          <tr key={rowIndex}>
+                            {columns.map((column, columnIndex) => (
+                              <td
+                                key={`${column.id ?? columnIndex}`}
+                                className="px-4 py-4 sm:px-5"
+                              >
                                 <Skeleton className="h-4 w-full max-w-[120px]" />
                               </td>
                             ))}
@@ -1162,11 +1882,26 @@ export default function LaporanClient() {
                         ))
                       ) : pageRows.length === 0 ? (
                         <tr>
-                          <td colSpan={columns.length} className="px-5 py-14 text-center">
+                          <td
+                            colSpan={columns.length}
+                            className="px-5 py-14 text-center"
+                          >
                             <div className="flex flex-col items-center gap-2 text-slate-400">
-                              <Search className="h-7 w-7" aria-hidden="true" />
-                              <p className="text-sm">Tidak ada data yang sesuai filter.</p>
-                              <Button variant="link" size="sm" onClick={resetFilters}>
+                              <Search
+                                className="h-7 w-7"
+                                aria-hidden="true"
+                              />
+
+                              <p className="text-sm">
+                                Tidak ada data yang sesuai filter.
+                              </p>
+
+                              <Button
+                                type="button"
+                                variant="link"
+                                size="sm"
+                                onClick={resetFilters}
+                              >
                                 Reset Filter
                               </Button>
                             </div>
@@ -1174,10 +1909,19 @@ export default function LaporanClient() {
                         </tr>
                       ) : (
                         pageRows.map((row) => (
-                          <tr key={row.id} className="hover:bg-slate-50">
+                          <tr
+                            key={row.id}
+                            className="transition-colors hover:bg-slate-50"
+                          >
                             {row.getVisibleCells().map((cell) => (
-                              <td key={cell.id} className="px-4 py-3.5 sm:px-5">
-                                {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                              <td
+                                key={cell.id}
+                                className="px-4 py-3.5 sm:px-5"
+                              >
+                                {flexRender(
+                                  cell.column.columnDef.cell,
+                                  cell.getContext()
+                                )}
                               </td>
                             ))}
                           </tr>
@@ -1187,40 +1931,73 @@ export default function LaporanClient() {
                   </table>
                 </div>
 
+                {/* PAGINATION */}
                 {!loading && filteredData.length > 0 && (
                   <div className="flex flex-col items-center justify-between gap-3 border-t border-slate-100 px-5 py-4 sm:flex-row">
                     <p className="text-xs text-slate-400">
-                      {Math.min((page - 1) * PAGE_SIZE + 1, sortedRows.length)}–
-                      {Math.min(page * PAGE_SIZE, sortedRows.length)} dari {sortedRows.length} data
+                      {Math.min(
+                        (page - 1) * PAGE_SIZE + 1,
+                        sortedRows.length
+                      )}
+                      –
+                      {Math.min(
+                        page * PAGE_SIZE,
+                        sortedRows.length
+                      )}{" "}
+                      dari {sortedRows.length} data
                     </p>
+
                     <div className="flex items-center gap-1">
                       <Button
+                        type="button"
                         variant="outline"
                         size="icon"
                         className="h-8 w-8"
-                        onClick={() => setPage((p) => Math.max(1, p - 1))}
+                        onClick={() =>
+                          setPage((current) =>
+                            Math.max(1, current - 1)
+                          )
+                        }
                         disabled={page === 1}
                         aria-label="Halaman sebelumnya"
                       >
                         <ChevronLeft className="h-3.5 w-3.5" />
                       </Button>
-                      {Array.from({ length: Math.min(totalPages, 5) }, (_, i) => i + 1).map((pg) => (
+
+                      {visiblePageNumbers.map((pageNumber) => (
                         <Button
-                          key={pg}
-                          variant={page === pg ? "default" : "outline"}
+                          key={pageNumber}
+                          type="button"
+                          variant={
+                            page === pageNumber ? "default" : "outline"
+                          }
                           size="icon"
                           className="h-8 w-8 text-xs"
-                          style={page === pg ? { backgroundColor: ITS.primary } : undefined}
-                          onClick={() => setPage(pg)}
+                          style={
+                            page === pageNumber
+                              ? { backgroundColor: ITS.primary }
+                              : undefined
+                          }
+                          onClick={() => setPage(pageNumber)}
+                          aria-label={`Halaman ${pageNumber}`}
+                          aria-current={
+                            page === pageNumber ? "page" : undefined
+                          }
                         >
-                          {pg}
+                          {pageNumber}
                         </Button>
                       ))}
+
                       <Button
+                        type="button"
                         variant="outline"
                         size="icon"
                         className="h-8 w-8"
-                        onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                        onClick={() =>
+                          setPage((current) =>
+                            Math.min(totalPages, current + 1)
+                          )
+                        }
                         disabled={page === totalPages}
                         aria-label="Halaman berikutnya"
                       >
@@ -1232,17 +2009,28 @@ export default function LaporanClient() {
               </div>
             </div>
 
-            {/* ── Right column: export panel (sticky) ─────────────────── */}
+            {/* RIGHT COLUMN: EXPORT PANEL */}
             <div className="xl:sticky xl:top-6 xl:self-start">
               <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="flex items-center gap-2">
-                  <Download className="h-4 w-4" style={{ color: ITS.primary }} aria-hidden="true" />
-                  <h2 className="text-sm font-semibold text-slate-900">Export Laporan</h2>
+                  <Download
+                    className="h-4 w-4"
+                    style={{ color: ITS.primary }}
+                    aria-hidden="true"
+                  />
+
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    Export Laporan
+                  </h2>
                 </div>
 
+                {/* EXPORT SUMMARY */}
                 <div
                   className="space-y-2 rounded-lg border p-3 text-xs"
-                  style={{ backgroundColor: ITS.bgTint, borderColor: "#DCEAF9" }}
+                  style={{
+                    backgroundColor: ITS.bgTint,
+                    borderColor: "#DCEAF9",
+                  }}
                 >
                   <div className="flex justify-between text-slate-500">
                     <span>Jumlah data</span>
@@ -1250,80 +2038,126 @@ export default function LaporanClient() {
                       {filteredData.length}
                     </span>
                   </div>
+
                   <div className="flex justify-between text-slate-500">
                     <span>Rentang tanggal</span>
                     <span className="text-right font-medium text-slate-800">
                       {appliedDateFrom || appliedDateTo
-                        ? `${appliedDateFrom ? formatDate(appliedDateFrom) : "Awal"} – ${
-                            appliedDateTo ? formatDate(appliedDateTo) : "Sekarang"
+                        ? `${
+                            appliedDateFrom
+                              ? formatDate(appliedDateFrom)
+                              : "Awal"
+                          } – ${
+                            appliedDateTo
+                              ? formatDate(appliedDateTo)
+                              : "Sekarang"
                           }`
                         : "Semua tanggal"}
                     </span>
                   </div>
+
                   <div className="flex justify-between text-slate-500">
                     <span>Filter aktif</span>
-                    <span className="font-semibold text-slate-800">{activeFilterCount}</span>
+                    <span className="font-semibold text-slate-800">
+                      {activeFilterCount}
+                    </span>
                   </div>
+
                   {filterSummaryChips.length > 0 && (
                     <div className="flex flex-wrap gap-1 pt-1">
-                      {filterSummaryChips.map((c, i) => (
+                      {filterSummaryChips.map((chip, index) => (
                         <span
-                          key={i}
+                          key={`${chip}-${index}`}
                           className="rounded-full bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 ring-1 ring-slate-200"
                         >
-                          {c}
+                          {chip}
                         </span>
                       ))}
                     </div>
                   )}
                 </div>
 
+                {/* EXPORT BUTTONS */}
                 <div className="space-y-2">
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <Button
+                        type="button"
                         onClick={() => openExportConfirm("excel")}
-                        disabled={filteredData.length === 0}
+                        disabled={filteredData.length === 0 || loading}
                         className="h-auto w-full justify-start gap-3 py-3 text-white"
                         style={{ backgroundColor: "#0F9D58" }}
                       >
-                        <FileSpreadsheet className="h-5 w-5 shrink-0" aria-hidden="true" />
+                        <FileSpreadsheet
+                          className="h-5 w-5 shrink-0"
+                          aria-hidden="true"
+                        />
+
                         <span className="flex flex-col items-start">
-                          <span className="text-sm font-semibold">Export Excel</span>
+                          <span className="text-sm font-semibold">
+                            Export Excel
+                          </span>
+
                           <span className="text-[11px] font-normal opacity-90">
-                            .xlsx · ~{estimateFileSize(filteredData.length, "excel")}
+                            .xlsx · ~
+                            {estimateFileSize(
+                              filteredData.length,
+                              "excel"
+                            )}
                           </span>
                         </span>
                       </Button>
                     </TooltipTrigger>
-                    <TooltipContent>Unduh laporan sebagai berkas Excel (.xlsx)</TooltipContent>
+
+                    <TooltipContent>
+                      Unduh laporan sebagai berkas Excel (.xlsx)
+                    </TooltipContent>
                   </Tooltip>
 
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <Button
+                        type="button"
                         onClick={() => openExportConfirm("pdf")}
-                        disabled={filteredData.length === 0}
+                        disabled={filteredData.length === 0 || loading}
                         variant="outline"
                         className="h-auto w-full justify-start gap-3 py-3"
-                        style={{ borderColor: ITS.primary, color: ITS.primary }}
+                        style={{
+                          borderColor: ITS.primary,
+                          color: ITS.primary,
+                        }}
                       >
-                        <FileText className="h-5 w-5 shrink-0" aria-hidden="true" />
+                        <FileText
+                          className="h-5 w-5 shrink-0"
+                          aria-hidden="true"
+                        />
+
                         <span className="flex flex-col items-start">
-                          <span className="text-sm font-semibold">Export PDF</span>
+                          <span className="text-sm font-semibold">
+                            Export PDF
+                          </span>
+
                           <span className="text-[11px] font-normal opacity-80">
-                            .pdf · ~{estimateFileSize(filteredData.length, "pdf")}
+                            .pdf · ~
+                            {estimateFileSize(
+                              filteredData.length,
+                              "pdf"
+                            )}
                           </span>
                         </span>
                       </Button>
                     </TooltipTrigger>
-                    <TooltipContent>Cetak atau simpan laporan sebagai PDF</TooltipContent>
+
+                    <TooltipContent>
+                      Cetak atau simpan laporan sebagai PDF
+                    </TooltipContent>
                   </Tooltip>
                 </div>
 
                 {filteredData.length === 0 && !loading && (
                   <p className="text-center text-[11px] text-slate-400">
-                    Tidak ada data untuk diexport. Sesuaikan filter terlebih dahulu.
+                    Tidak ada data untuk diexport. Sesuaikan filter
+                    terlebih dahulu.
                   </p>
                 )}
               </div>
@@ -1331,112 +2165,168 @@ export default function LaporanClient() {
           </div>
         </div>
 
-        {/* ── Export confirm / progress / result dialog ───────────────── */}
+        {/* EXPORT CONFIRM / PROGRESS / RESULT DIALOG */}
         <Dialog
           open={exportStage !== "idle"}
-          onOpenChange={(open) => !open && closeExportDialog()}
+          onOpenChange={(open) => {
+            if (!open) closeExportDialog();
+          }}
         >
           <DialogContent className="sm:max-w-md">
-            {(exportStage === "confirm" || exportStage === "error") && exportFormat && (
-              <>
-                <DialogHeader>
-                  <DialogTitle>Export Laporan</DialogTitle>
-                  <DialogDescription>
-                    Tinjau detail berikut sebelum mengunduh laporan.
-                  </DialogDescription>
-                </DialogHeader>
-                <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm">
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Format</span>
-                    <span className="font-medium text-slate-800">
-                      {exportFormat === "excel" ? "Excel (.xlsx)" : "PDF (.pdf)"}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Jumlah data</span>
-                    <span className="font-medium text-slate-800">{filteredData.length}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Rentang tanggal</span>
-                    <span className="text-right font-medium text-slate-800">
-                      {appliedDateFrom || appliedDateTo
-                        ? `${appliedDateFrom ? formatDate(appliedDateFrom) : "Awal"} – ${
-                            appliedDateTo ? formatDate(appliedDateTo) : "Sekarang"
-                          }`
-                        : "Semua tanggal"}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Filter digunakan</span>
-                    <span className="text-right font-medium text-slate-800">
-                      {filterSummaryChips.length > 0 ? filterSummaryChips.join(", ") : "Tidak ada"}
-                    </span>
-                  </div>
-                </div>
+            {(exportStage === "confirm" ||
+              exportStage === "error") &&
+              exportFormat && (
+                <>
+                  <DialogHeader>
+                    <DialogTitle>Export Laporan</DialogTitle>
 
-                {exportStage === "error" && (
-                  <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>{exportErrorMsg}</span>
-                  </div>
-                )}
+                    <DialogDescription>
+                      Tinjau detail berikut sebelum mengunduh laporan.
+                    </DialogDescription>
+                  </DialogHeader>
 
-                <DialogFooter className="gap-2 sm:gap-2">
-                  <Button variant="outline" onClick={closeExportDialog}>
-                    Batal
-                  </Button>
-                  <Button
-                    onClick={runExport}
-                    style={{ backgroundColor: ITS.primary }}
-                    className="gap-2 text-white"
-                  >
-                    {exportStage === "error" ? (
-                      <>
-                        <RotateCcw className="h-4 w-4" /> Coba Lagi
-                      </>
-                    ) : (
-                      "Export Sekarang"
-                    )}
-                  </Button>
-                </DialogFooter>
-              </>
-            )}
+                  <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm">
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Format</span>
+
+                      <span className="font-medium text-slate-800">
+                        {exportFormat === "excel"
+                          ? "Excel (.xlsx)"
+                          : "PDF / Print"}
+                      </span>
+                    </div>
+
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">
+                        Jumlah data
+                      </span>
+
+                      <span className="font-medium text-slate-800">
+                        {filteredData.length}
+                      </span>
+                    </div>
+
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">
+                        Rentang tanggal
+                      </span>
+
+                      <span className="text-right font-medium text-slate-800">
+                        {appliedDateFrom || appliedDateTo
+                          ? `${
+                              appliedDateFrom
+                                ? formatDate(appliedDateFrom)
+                                : "Awal"
+                            } – ${
+                              appliedDateTo
+                                ? formatDate(appliedDateTo)
+                                : "Sekarang"
+                            }`
+                          : "Semua tanggal"}
+                      </span>
+                    </div>
+
+                    <div className="flex justify-between gap-4">
+                      <span className="shrink-0 text-slate-500">
+                        Filter digunakan
+                      </span>
+
+                      <span className="text-right font-medium text-slate-800">
+                        {filterSummaryChips.length > 0
+                          ? filterSummaryChips.join(", ")
+                          : "Tidak ada"}
+                      </span>
+                    </div>
+                  </div>
+
+                  {exportStage === "error" && (
+                    <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+                      <AlertTriangle
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+
+                      <span>{exportErrorMsg}</span>
+                    </div>
+                  )}
+
+                  <DialogFooter className="gap-2 sm:gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={closeExportDialog}
+                    >
+                      Batal
+                    </Button>
+
+                    <Button
+                      type="button"
+                      onClick={() => void runExport()}
+                      style={{ backgroundColor: ITS.primary }}
+                      className="gap-2 text-white"
+                    >
+                      {exportStage === "error" ? (
+                        <>
+                          <RotateCcw className="h-4 w-4" />
+                          Coba Lagi
+                        </>
+                      ) : (
+                        "Export Sekarang"
+                      )}
+                    </Button>
+                  </DialogFooter>
+                </>
+              )}
 
             {(exportStage === "fetching" ||
               exportStage === "building" ||
               exportStage === "preparing") && (
-              <div className="flex flex-col items-center gap-4 py-6 text-center">
-                <Loader2 className="h-8 w-8 animate-spin" style={{ color: ITS.primary }} />
-                <div className="w-full space-y-2">
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                    <motion.div
-                      className="h-full rounded-full"
-                      style={{ backgroundColor: ITS.primary }}
-                      initial={{ width: "10%" }}
-                      animate={{
-                        width:
-                          exportStage === "fetching"
-                            ? "35%"
-                            : exportStage === "building"
-                              ? "70%"
-                              : "95%",
-                      }}
-                      transition={{ duration: 0.3 }}
-                    />
+                <div className="flex flex-col items-center gap-4 py-6 text-center">
+                  <Loader2
+                    className="h-8 w-8 animate-spin"
+                    style={{ color: ITS.primary }}
+                  />
+
+                  <div className="w-full space-y-2">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                      <motion.div
+                        className="h-full rounded-full"
+                        style={{ backgroundColor: ITS.primary }}
+                        initial={{ width: "10%" }}
+                        animate={{
+                          width:
+                            exportStage === "fetching"
+                              ? "35%"
+                              : exportStage === "building"
+                                ? "70%"
+                                : "95%",
+                        }}
+                        transition={{ duration: 0.3 }}
+                      />
+                    </div>
+
+                    <p className="text-sm font-medium text-slate-700">
+                      {exportStage === "fetching" &&
+                        "Menyiapkan data..."}
+                      {exportStage === "building" &&
+                        "Membuat file laporan..."}
+                      {exportStage === "preparing" &&
+                        "Menyiapkan hasil export..."}
+                    </p>
                   </div>
-                  <p className="text-sm font-medium text-slate-700">
-                    {exportStage === "fetching" && "Mengambil data..."}
-                    {exportStage === "building" && "Membuat file..."}
-                    {exportStage === "preparing" && "Menyiapkan unduhan..."}
-                  </p>
                 </div>
-              </div>
-            )}
+              )}
 
             {exportStage === "done" && (
               <div className="flex flex-col items-center gap-3 py-6 text-center">
-                <CheckCircle2 className="h-10 w-10 text-emerald-500" aria-hidden="true" />
-                <p className="text-sm font-medium text-slate-700">Laporan berhasil diexport.</p>
+                <CheckCircle2
+                  className="h-10 w-10 text-emerald-500"
+                  aria-hidden="true"
+                />
+
+                <p className="text-sm font-medium text-slate-700">
+                  Laporan berhasil diexport.
+                </p>
               </div>
             )}
           </DialogContent>

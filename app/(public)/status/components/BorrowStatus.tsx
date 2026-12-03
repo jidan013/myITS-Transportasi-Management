@@ -24,8 +24,8 @@ function formatWaktu(value: string | null | undefined): string | null {
 }
 
 function mapBookingToBorrowItem(b: Booking) {
-  const isDitolak = b.status_booking === "ditolak";
-  const isDisetujui = b.status_booking === "disetujui";
+  const isDisetujui = b.approved_at === "disetujui";
+  const isDitolak = b.rejected_at === "ditolak";
 
   // Fallback: jika approved_at/rejected_at null tapi sudah ada keputusan,
   // pakai updated_at sebagai fallback waktu keputusan
@@ -76,7 +76,7 @@ function mapBookingToBorrowItem(b: Booking) {
     keperluan: b.keperluan,
     tanggalPinjam: b.tanggal_pinjam,
     tanggalKembali: b.tanggal_kembali,
-    status: b.status_booking as BorrowStatus,
+    status: b.status as BorrowStatus,
     kendaraan: b.vehicle
       ? `${b.vehicle.nama_kendaraan} (${b.vehicle.nomor_polisi})`
       : "-",

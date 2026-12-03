@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
 import {
   CheckCircle,
   XCircle,
@@ -25,7 +25,7 @@ import {
   rejectBooking,
 } from "@/lib/services/booking-service";
 
-import type { Booking } from "@/types/booking";
+import type { Booking, BookingStatus } from "@/types/booking";
 import { cn } from "@/lib/utils";
 
 import { Button } from "@/components/ui/button";
@@ -52,11 +52,13 @@ const ITS = {
   tint: "#EEF4FB",
 };
 
+const HISTORY_LIMIT = 8;
+
 // ─────────────────────────────────────────────────────────────
 // HELPERS
 // ─────────────────────────────────────────────────────────────
 
-const formatDate = (dateStr: string): string => {
+const formatDate = (dateStr?: string | null): string => {
   if (!dateStr) return "-";
 
   const date = new Date(dateStr);
@@ -70,7 +72,7 @@ const formatDate = (dateStr: string): string => {
   });
 };
 
-const formatDateTime = (dateStr: string): string => {
+const formatDateTime = (dateStr?: string | null): string => {
   if (!dateStr) return "-";
 
   const date = new Date(dateStr);
@@ -101,30 +103,29 @@ function Skeleton({ className }: { className?: string }) {
 // STATUS BADGE
 // ─────────────────────────────────────────────────────────────
 
-function StatusBadge({
-  status,
-}: {
-  status: Booking["status_booking"];
-}) {
-  const config = {
-    disetujui: {
-      label: "Disetujui",
-      icon: CheckCircle,
-      className: "border-emerald-200 bg-emerald-50 text-emerald-700",
-    },
-    ditolak: {
-      label: "Ditolak",
-      icon: XCircle,
-      className: "border-red-200 bg-red-50 text-red-700",
-    },
-    menunggu: {
-      label: "Menunggu",
-      icon: Clock,
-      className: "border-amber-200 bg-amber-50 text-amber-700",
-    },
-  };
+const STATUS_CONFIG: Record<
+  BookingStatus,
+  { label: string; icon: React.ElementType; className: string }
+> = {
+  disetujui: {
+    label: "Disetujui",
+    icon: CheckCircle,
+    className: "border-emerald-200 bg-emerald-50 text-emerald-700",
+  },
+  ditolak: {
+    label: "Ditolak",
+    icon: XCircle,
+    className: "border-red-200 bg-red-50 text-red-700",
+  },
+  menunggu: {
+    label: "Menunggu",
+    icon: Clock,
+    className: "border-amber-200 bg-amber-50 text-amber-700",
+  },
+};
 
-  const item = config[status] ?? config.menunggu;
+function StatusBadge({ status }: { status: BookingStatus }) {
+  const item = STATUS_CONFIG[status] ?? STATUS_CONFIG.menunggu;
   const Icon = item.icon;
 
   return (
@@ -205,7 +206,7 @@ function RequestCard({
   onApprove,
   onReject,
 }: RequestCardProps) {
-  const isPending = booking.status_booking === "menunggu";
+  const isPending = booking.status === "menunggu";
   const isLoading = actionLoading === booking.id;
 
   return (
@@ -242,7 +243,7 @@ function RequestCard({
         </div>
 
         <div className="flex shrink-0 flex-col items-end gap-1.5">
-          <StatusBadge status={booking.status_booking} />
+          <StatusBadge status={booking.status} />
           <span className="text-[10px] text-slate-400">
             {formatDateTime(booking.tanggal_pinjam)}
           </span>
@@ -642,21 +643,30 @@ export default function PermintaanClient() {
   // FILTER DATA
   // ───────────────────────────────────────────────────────────
 
-  const pendingBookings = data.filter(
-    (booking) => booking.status_booking === "menunggu"
-  );
+  const { pendingBookings, processedBookings, approvedCount, rejectedCount } =
+    useMemo(() => {
+      const pending: Booking[] = [];
+      const processed: Booking[] = [];
+      let approved = 0;
+      let rejected = 0;
 
-  const processedBookings = data.filter(
-    (booking) => booking.status_booking !== "menunggu"
-  );
+      for (const booking of data) {
+        if (booking.status === "menunggu") {
+          pending.push(booking);
+          continue;
+        }
+        processed.push(booking);
+        if (booking.status === "disetujui") approved += 1;
+        if (booking.status === "ditolak") rejected += 1;
+      }
 
-  const approvedBookings = data.filter(
-    (booking) => booking.status_booking === "disetujui"
-  );
-
-  const rejectedBookings = data.filter(
-    (booking) => booking.status_booking === "ditolak"
-  );
+      return {
+        pendingBookings: pending,
+        processedBookings: processed,
+        approvedCount: approved,
+        rejectedCount: rejected,
+      };
+    }, [data]);
 
   // ───────────────────────────────────────────────────────────
   // APPROVE
@@ -677,7 +687,7 @@ export default function PermintaanClient() {
         throw new Error("Data booking tidak ditemukan.");
       }
 
-      if (current.status_booking !== "menunggu") {
+      if (current.status !== "menunggu") {
         throw new Error(
           "Status permintaan sudah berubah. Silakan refresh data."
         );
@@ -685,11 +695,8 @@ export default function PermintaanClient() {
 
       const result = await approveBooking(id);
 
-      if (result.downloadUrl) {
-        setDownloadUrl(result.downloadUrl);
-      } else {
-        setDownloadUrl(null);
-      }
+      // ApproveBookingResponse.download_url (snake_case, sesuai type).
+      setDownloadUrl(result.downloadUrl ?? null);
 
       setSuccessMsg(`Peminjaman #${id} berhasil disetujui.`);
       setSelectedBooking(null);
@@ -720,6 +727,14 @@ export default function PermintaanClient() {
     setSuccessMsg(null);
   };
 
+  const closeRejectModal = () => {
+    setRejectModal({
+      open: false,
+      id: null,
+    });
+    setRejectError(null);
+  };
+
   const handleReject = async (alasan: string) => {
     const id = rejectModal.id;
 
@@ -734,15 +749,13 @@ export default function PermintaanClient() {
       setActionLoading(id);
       setRejectError(null);
 
-      // Mempertahankan pemanggilan service sesuai implementasi awal.
+      // Catatan: type yang ada belum punya field alasan penolakan,
+      // jadi service dipanggil hanya dengan id seperti implementasi awal.
       await rejectBooking(id);
 
       setSuccessMsg(`Peminjaman #${id} berhasil ditolak.`);
-      setRejectModal({
-        open: false,
-        id: null,
-      });
-
+      setDownloadUrl(null);
+      closeRejectModal();
       setSelectedBooking(null);
 
       await fetchData(false);
@@ -781,13 +794,7 @@ export default function PermintaanClient() {
             loading={actionLoading !== null}
             error={rejectError}
             onConfirm={handleReject}
-            onClose={() => {
-              setRejectModal({
-                open: false,
-                id: null,
-              });
-              setRejectError(null);
-            }}
+            onClose={closeRejectModal}
           />
         )}
 
@@ -931,7 +938,7 @@ export default function PermintaanClient() {
 
           <StatCard
             title="Disetujui"
-            value={approvedBookings.length}
+            value={approvedCount}
             description="Peminjaman telah disetujui"
             icon={CheckCircle}
             color="#059669"
@@ -939,7 +946,7 @@ export default function PermintaanClient() {
 
           <StatCard
             title="Ditolak"
-            value={rejectedBookings.length}
+            value={rejectedCount}
             description="Permintaan tidak disetujui"
             icon={XCircle}
             color="#DC2626"
@@ -1139,7 +1146,7 @@ export default function PermintaanClient() {
                     </thead>
 
                     <tbody className="divide-y divide-slate-100">
-                      {processedBookings.slice(0, 8).map((booking) => (
+                      {processedBookings.slice(0, HISTORY_LIMIT).map((booking) => (
                         <tr
                           key={booking.id}
                           className="transition-colors hover:bg-slate-50"
@@ -1175,7 +1182,7 @@ export default function PermintaanClient() {
                           </td>
 
                           <td className="px-5 py-3.5">
-                            <StatusBadge status={booking.status_booking} />
+                            <StatusBadge status={booking.status} />
                           </td>
                         </tr>
                       ))}
@@ -1184,10 +1191,10 @@ export default function PermintaanClient() {
                 </div>
               )}
 
-              {processedBookings.length > 8 && (
+              {processedBookings.length > HISTORY_LIMIT && (
                 <div className="border-t border-slate-100 px-5 py-3 text-center">
                   <p className="text-[11px] text-slate-400">
-                    Menampilkan 8 dari {processedBookings.length} riwayat
+                    Menampilkan {HISTORY_LIMIT} dari {processedBookings.length} riwayat
                   </p>
                 </div>
               )}

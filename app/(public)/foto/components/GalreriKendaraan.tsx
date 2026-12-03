@@ -12,7 +12,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Clock3,
   Filter,
   Grid2X2,
   List,
@@ -29,8 +28,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { getVehicles } from "@/lib/services/vehicle"; 
-import type { Vehicle } from "@/types/vehicle";
+import { getVehicles } from "@/lib/services/vehicle";
+import type { Vehicle, VehicleStatus } from "@/types/vehicle";
 
 /* TYPES */
 
@@ -75,6 +74,12 @@ const resolveImages = (plate: string): string[] =>
 
 /* MAPPER DATA API -> TAMPILAN */
 
+// Status dari API (VehicleStatus) -> status di tampilan (StatusType).
+const STATUS_FROM_API: Record<VehicleStatus, StatusType> = {
+  tersedia: "available",
+  "sedang digunakan": "borrowed",
+};
+
 function jenisToFilter(jenis: string): FilterType {
   const j = jenis.toLowerCase();
   if (j.includes("bus")) return "Bus";
@@ -83,34 +88,37 @@ function jenisToFilter(jenis: string): FilterType {
 }
 
 function toKendaraan(v: Vehicle): Kendaraan {
-  const status: StatusType =
-    v.live_status ?? (v.status_ketersediaan === "tersedia" ? "available" : "maintenance");
-  const jenis = v.jenis_kendaraan;
-  const j = jenis.toLowerCase();
+  // live_status (real-time) diutamakan, lalu status_ketersediaan.
+  const apiStatus: VehicleStatus = v.live_status ?? v.status_ketersediaan;
+  const status: StatusType = STATUS_FROM_API[apiStatus] ?? "available";
+  const filter = jenisToFilter(v.jenis_kendaraan);
+
   return {
     id: v.id,
     nama: v.nama_kendaraan,
-    jenis,
+    jenis: v.jenis_kendaraan,
     plat: v.nomor_polisi,
     warna: v.warna_kendaraan,
     bbm: v.bahan_bakar,
     kapasitas: `${v.kapasitas_penumpang} Orang`,
     status,
-    filter: jenisToFilter(jenis),
+    filter,
     kembali: v.kembali_pada ?? null,
     badge:
       status === "maintenance"
         ? "LOG PEMELIHARAAN"
-        : j === "bus"
+        : filter === "Bus"
           ? "ARMADA BUS"
-          : j === "sedan"
+          : filter === "Resmi"
             ? "RESMI"
             : undefined,
   };
 }
 
 function formatTanggal(iso: string) {
-  return new Date(iso).toLocaleDateString("id-ID", {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString("id-ID", {
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -186,18 +194,20 @@ function KpiCard({
 }
 
 function FilterSelect({
-  icon, value, options, onChange,
+  icon, value, options, onChange, label,
 }: {
   icon: ReactNode;
   value: string;
   options: Array<{ key: string; label: string }>;
   onChange: (value: string) => void;
+  label: string;
 }) {
   return (
     <div className="relative flex min-w-0 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
       <span className="shrink-0 text-slate-400">{icon}</span>
       <select
         value={value}
+        aria-label={label}
         onChange={(e) => onChange(e.target.value)}
         className="w-full min-w-0 appearance-none bg-transparent pr-5 text-sm font-semibold text-slate-700 outline-none"
       >
@@ -519,26 +529,31 @@ export default function GaleriKendaraan() {
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
 
   useEffect(() => {
-  let cancelled = false;
-  getVehicles()
-    .then((rows: Vehicle[]) => {
-      if (!cancelled) setVehicles(rows.map(toKendaraan));
-    })
-    .catch(() => {
-      if (!cancelled) setError(true);
-    })
-    .finally(() => {
-      if (!cancelled) setLoading(false);
-    });
-  return () => {
-    cancelled = true;
-  };
-}, []);
+    let cancelled = false;
+    getVehicles()
+      .then((rows: Vehicle[]) => {
+        if (!cancelled) setVehicles((rows ?? []).map(toKendaraan));
+      })
+      .catch(() => {
+        if (!cancelled) setError(true);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-  const total = vehicles.length;
-  const availableCount = vehicles.filter((v) => v.status === "available").length;
-  const borrowedCount = vehicles.filter((v) => v.status === "borrowed").length;
-  const maintenanceCount = vehicles.filter((v) => v.status === "maintenance").length;
+  const { total, availableCount, borrowedCount, maintenanceCount } = useMemo(
+    () => ({
+      total: vehicles.length,
+      availableCount: vehicles.filter((v) => v.status === "available").length,
+      borrowedCount: vehicles.filter((v) => v.status === "borrowed").length,
+      maintenanceCount: vehicles.filter((v) => v.status === "maintenance").length,
+    }),
+    [vehicles]
+  );
 
   const filteredVehicles = useMemo(() => {
     const keyword = query.trim().toLowerCase();
@@ -645,8 +660,8 @@ export default function GaleriKendaraan() {
             )}
           </div>
 
-          <FilterSelect icon={<CarFront className="h-4 w-4" />} value={category} onChange={updateCategory} options={FILTERS} />
-          <FilterSelect icon={<Activity className="h-4 w-4" />} value={status} onChange={updateStatus} options={STATUS_FILTERS} />
+          <FilterSelect label="Filter jenis armada" icon={<CarFront className="h-4 w-4" />} value={category} onChange={updateCategory} options={FILTERS} />
+          <FilterSelect label="Filter status" icon={<Activity className="h-4 w-4" />} value={status} onChange={updateStatus} options={STATUS_FILTERS} />
 
           <div className="flex min-w-[220px] flex-1 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 sm:ml-auto sm:max-w-sm">
             <Search className="h-4 w-4 shrink-0 text-slate-400" />

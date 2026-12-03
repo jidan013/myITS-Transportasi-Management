@@ -18,12 +18,15 @@ import { getVehicles } from "@/lib/services/vehicle";
 import { getAllBookings } from "@/lib/services/booking-service";
 import { getAdminMe } from "@/lib/services/auth-service";
 import type { Vehicle } from "@/types/vehicle";
-import type { Booking } from "@/types/booking";
+import type { Booking, BookingStatus } from "@/types/booking";
 import type { Admin } from "@/types/auth";
 import { cn } from "@/lib/utils";
 
 // Samakan dengan link di sidebar.
 const PERMINTAAN_HREF = "/adminbma/permintaan";
+
+// Jumlah permintaan terbaru yang ditampilkan di tabel.
+const RECENT_LIMIT = 8;
 
 // ─── Animation ────────────────────────────────────────────────────────────────
 const fadeUp = {
@@ -52,28 +55,40 @@ interface DashboardData {
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-function formatTanggal(dateStr?: string): string {
+function formatTanggal(dateStr?: string | null): string {
   if (!dateStr) return "—";
-  return new Date(dateStr).toLocaleDateString("id-ID", {
+  const date = new Date(dateStr);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString("id-ID", {
     day: "2-digit",
     month: "short",
     year: "numeric",
   });
 }
 
-function formatOrderId(id: number, tanggal?: string): string {
-  const year = tanggal ? new Date(tanggal).getFullYear() : new Date().getFullYear();
+function formatOrderId(id: number, tanggal?: string | null): string {
+  const parsed = tanggal ? new Date(tanggal) : new Date();
+  const year = Number.isNaN(parsed.getTime()) ? new Date().getFullYear() : parsed.getFullYear();
   return `#BMA-${year}-${String(id).padStart(3, "0")}`;
 }
 
+// Status kendaraan saat ini: utamakan live_status jika tersedia.
+function getVehicleStatus(v: Vehicle) {
+  return v.live_status ?? v.status_ketersediaan;
+}
+
 // ─── Badge ────────────────────────────────────────────────────────────────────
-function BookingBadge({ status }: { status: string }) {
-  const map: Record<string, { cls: string; label: string }> = {
-    menunggu: { cls: "bg-amber-50 text-amber-700 border-amber-200", label: "Menunggu" },
-    disetujui: { cls: "bg-emerald-50 text-emerald-700 border-emerald-200", label: "Disetujui" },
-    ditolak: { cls: "bg-red-50 text-red-700 border-red-200", label: "Ditolak" },
+const BOOKING_BADGE: Record<BookingStatus, { cls: string; label: string }> = {
+  menunggu: { cls: "bg-amber-50 text-amber-700 border-amber-200", label: "Menunggu" },
+  disetujui: { cls: "bg-emerald-50 text-emerald-700 border-emerald-200", label: "Disetujui" },
+  ditolak: { cls: "bg-red-50 text-red-700 border-red-200", label: "Ditolak" },
+};
+
+function BookingBadge({ status }: { status: BookingStatus }) {
+  const cfg = BOOKING_BADGE[status] ?? {
+    cls: "bg-slate-50 text-slate-600 border-slate-200",
+    label: status,
   };
-  const cfg = map[status] ?? { cls: "bg-slate-50 text-slate-600 border-slate-200", label: status };
   return (
     <span
       className={cn(
@@ -132,41 +147,42 @@ export default function AdminDashboardPage() {
 
   const { vehicles, bookings, admin } = data;
 
+  const pendingCount = useMemo(
+    () => bookings.filter((b) => b.status === "menunggu").length,
+    [bookings]
+  );
+
   const stats = useMemo(() => {
-    const count = (s: string) => bookings.filter((b) => b.status_booking === s).length;
+    const count = (s: BookingStatus) => bookings.filter((b) => b.status === s).length;
     const disetujui = count("disetujui");
     const resolved = disetujui + count("ditolak");
+
     return [
       { label: "Total armada", value: String(vehicles.length), icon: Bus },
       {
         label: "Tersedia",
-        value: String(vehicles.filter((v) => v.status_ketersediaan === "tersedia").length),
+        value: String(vehicles.filter((v) => getVehicleStatus(v) === "tersedia").length),
         icon: CheckCircle2,
       },
       {
         label: "Sedang dipinjam",
-        value: String(vehicles.filter((v) => v.status_ketersediaan === "dipinjam").length),
+        value: String(vehicles.filter((v) => getVehicleStatus(v) === "sedang digunakan").length),
         icon: CarFront,
       },
-      { label: "Menunggu", value: String(count("menunggu")), icon: Clock },
+      { label: "Menunggu", value: String(pendingCount), icon: Clock },
       {
         label: "Approval rate",
         value: `${resolved > 0 ? Math.round((disetujui / resolved) * 100) : 0}%`,
         icon: Percent,
       },
     ];
-  }, [vehicles, bookings]);
-
-  const pendingCount = useMemo(
-    () => bookings.filter((b) => b.status_booking === "menunggu").length,
-    [bookings]
-  );
+  }, [vehicles, bookings, pendingCount]);
 
   const recentBookings = useMemo(
     () =>
       [...bookings]
         .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-        .slice(0, 8),
+        .slice(0, RECENT_LIMIT),
     [bookings]
   );
 
@@ -315,7 +331,7 @@ export default function AdminDashboardPage() {
                     Permintaan Terkini
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">
-                    8 permintaan peminjaman terbaru.
+                    {RECENT_LIMIT} permintaan peminjaman terbaru.
                   </p>
                 </div>
               </div>
@@ -370,7 +386,7 @@ export default function AdminDashboardPage() {
                           {formatOrderId(b.id, b.tanggal_pinjam)}
                         </td>
                         <td className="whitespace-nowrap px-5 py-3.5 text-xs font-semibold text-slate-900">
-                          {b.nama ?? "—"}
+                          {b.nama || "—"}
                         </td>
                         <td className="whitespace-nowrap px-5 py-3.5 text-xs text-slate-700">
                           {b.vehicle?.nama_kendaraan ?? "—"}
@@ -379,7 +395,7 @@ export default function AdminDashboardPage() {
                           {formatTanggal(b.tanggal_pinjam)}
                         </td>
                         <td className="px-5 py-3.5 sm:pr-7">
-                          <BookingBadge status={b.status_booking} />
+                          <BookingBadge status={b.status} />
                         </td>
                       </tr>
                     ))}
