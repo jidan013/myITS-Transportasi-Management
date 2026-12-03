@@ -605,7 +605,7 @@ export default function GaleriKendaraan() {
         >
           <div>
             <nav aria-label="Breadcrumb" className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#003F88]">
-              <Link href="/" className="transition hover:underline">Dashboard</Link>
+              <Link href="/beranda" className="transition hover:underline">Dashboard</Link>
               <ChevronRight className="h-3 w-3 text-slate-300" />
               <span>Manajemen Kendaraan</span>
               <ChevronRight className="h-3 w-3 text-slate-300" />

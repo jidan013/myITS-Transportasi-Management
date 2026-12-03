@@ -35,7 +35,10 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const next = safeNext(searchParams.get("next"));
 
-  const [credentials, setCredentials] = useState<LoginPayload>({ email: "", password: "" });
+  const [credentials, setCredentials] = useState<LoginPayload>({
+    email: "",
+    password: "",
+  });
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,7 +81,8 @@ function LoginForm() {
     } catch (err: unknown) {
       if (axios.isAxiosError<{ message?: string }>(err)) {
         const message =
-          err.response?.data?.message ?? "Login gagal. Periksa kembali email dan kata sandi.";
+          err.response?.data?.message ??
+          "Login gagal. Periksa kembali email dan kata sandi.";
         setError(message);
         toast.error("Login gagal", { id: toastId, description: message });
       } else {
@@ -112,21 +116,34 @@ function LoginForm() {
       </svg>
 
       <div className="relative z-10 w-full max-w-md">
-        {/* LOGO + JUDUL */}
         <div className="mb-8 text-center">
-          <p className="text-4xl font-extrabold tracking-tight text-foreground md:text-5xl">ITS</p>
-          <h1 className="mt-1 text-2xl font-extrabold leading-tight tracking-tight text-primary md:text-3xl">
-            Biro Manajemen Aset
+          <h2 className="mb-4 text-xl font-bold text-foreground md:text-2xl">
+            Selamat Datang
+          </h2>
+
+          <h1 className="text-2xl font-extrabold tracking-tight text-foreground md:text-3xl">
+            myITS Transportasi
           </h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Institut Teknologi Sepuluh Nopember
+
+          <p className="mt-1 text-sm font-semibold uppercase tracking-widest text-[#013880]">
+            Management System
+          </p>
+
+          <p className="mt-4 text-sm text-muted-foreground">
+            Silakan masuk untuk mengakses sistem transportasi
+          </p>
+
+          <p className="mt-1 text-xs text-muted-foreground">
+            Biro Manajemen Aset · Institut Teknologi Sepuluh Nopember
           </p>
         </div>
 
         {/* KARTU */}
         <div className="rounded-2xl border bg-card p-6 sm:p-8">
           <div className="mb-6">
-            <h2 className="text-lg font-bold tracking-tight text-foreground">Login Administrator</h2>
+            <h2 className="text-lg font-bold tracking-tight text-foreground">
+              Login Administrator
+            </h2>
             <p className="mt-1 text-xs text-muted-foreground">
               Masukkan kredensial Anda untuk mengakses portal admin.
             </p>
@@ -137,7 +154,10 @@ function LoginForm() {
               role="alert"
               className="mb-5 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
             >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <AlertCircle
+                className="mt-0.5 h-4 w-4 shrink-0"
+                aria-hidden="true"
+              />
               <span>{error}</span>
             </div>
           )}
@@ -145,7 +165,10 @@ function LoginForm() {
           <form onSubmit={handleSubmit} noValidate className="space-y-5">
             {/* EMAIL */}
             <div>
-              <label htmlFor="email" className="mb-2 block text-sm font-bold text-foreground">
+              <label
+                htmlFor="email"
+                className="mb-2 block text-sm font-bold text-foreground"
+              >
                 Email
               </label>
               <div className="relative">
@@ -168,7 +191,10 @@ function LoginForm() {
 
             {/* PASSWORD */}
             <div>
-              <label htmlFor="password" className="mb-2 block text-sm font-bold text-foreground">
+              <label
+                htmlFor="password"
+                className="mb-2 block text-sm font-bold text-foreground"
+              >
                 Kata sandi
               </label>
               <div className="relative">
@@ -189,7 +215,11 @@ function LoginForm() {
                 <button
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
+                  aria-label={
+                    showPassword
+                      ? "Sembunyikan kata sandi"
+                      : "Tampilkan kata sandi"
+                  }
                   className="absolute inset-y-0 right-3 flex items-center rounded-lg px-1 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                 >
                   {showPassword ? (
@@ -209,7 +239,10 @@ function LoginForm() {
             >
               {loading ? (
                 <>
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  <Loader2
+                    className="h-4 w-4 animate-spin"
+                    aria-hidden="true"
+                  />
                   Sedang masuk...
                 </>
               ) : (

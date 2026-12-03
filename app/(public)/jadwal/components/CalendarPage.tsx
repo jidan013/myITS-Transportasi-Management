@@ -720,9 +720,9 @@ export default function CalendarPage() {
       <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
-            <div className="flex items-center gap-2 text-sm font-semibold text-blue-700">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[#013880]">
               <CalendarDays className="h-4 w-4" />
-              Fleet Management ITS
+              myITS Transportasi Management
             </div>
             <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
               Kalender Peminjaman Kendaraan

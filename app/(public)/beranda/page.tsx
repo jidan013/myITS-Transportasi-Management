@@ -753,7 +753,7 @@ function HelpCard(): React.ReactElement {
           </h2>
 
           <p className="mt-1 text-sm opacity-80">
-            Hubungi admin fleet BMA untuk pertanyaan seputar jadwal,
+            Hubungi admin BMA untuk pertanyaan seputar jadwal,
             kendaraan, dan prosedur.
           </p>
         </div>

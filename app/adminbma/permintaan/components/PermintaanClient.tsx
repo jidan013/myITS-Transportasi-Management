@@ -1205,7 +1205,7 @@ export default function PermintaanClient() {
         {/* FOOTER */}
         <div className="flex flex-col justify-between gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:items-center">
           <p className="text-[11px] text-slate-400">
-            ITS Fleet Management System
+            myITS Transportasi Management
           </p>
 
           <p className="text-[11px] text-slate-400">

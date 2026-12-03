@@ -142,7 +142,7 @@ export function LandingView() {
             href={ROUTES.masuk}
             onClick={handleMasukClick}
             aria-disabled={isNavigating}
-            className={`inline-flex items-center gap-2 rounded-xl bg-[#0a84ff] px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-[#0074e6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] focus-visible:ring-offset-2 ${
+            className={`inline-flex items-center gap-2 rounded-xl bg-[#013880] px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-[#0074e6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] focus-visible:ring-offset-2 ${
               isNavigating ? "pointer-events-none opacity-75" : ""
             }`}
           >
@@ -182,7 +182,7 @@ export function LandingView() {
         <div className="relative z-10 px-6 py-24 sm:px-16 lg:px-[120px]">
           <h1 className="max-w-lg text-4xl leading-[1.25] sm:text-5xl">
             <span className={`block font-normal ${t.heading}`}>Welcome to</span>
-            <span className="block font-bold text-[#0a84ff]">
+            <span className="block font-bold text-[#013880]">
               myITS Transportasi Management
             </span>
           </h1>
@@ -196,7 +196,7 @@ export function LandingView() {
             href={ROUTES.masuk}
             onClick={handleMasukClick}
             aria-disabled={isNavigating}
-            className={`mt-10 inline-flex items-center gap-3 rounded-2xl bg-[#0a84ff] px-12 py-4 text-sm font-bold text-white transition-colors hover:bg-[#0074e6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] focus-visible:ring-offset-2 ${
+            className={`mt-10 inline-flex items-center gap-3 rounded-2xl bg-[#013880] px-12 py-4 text-sm font-bold text-white transition-colors hover:bg-[#0074e6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] focus-visible:ring-offset-2 ${
               isNavigating ? "pointer-events-none opacity-75" : ""
             }`}
           >
@@ -216,7 +216,7 @@ export function LandingView() {
           <div className="mt-8 pl-5">
             <Link
               href={ROUTES.jadwal}
-              className="inline-flex items-center gap-2 text-sm font-bold text-[#0a84ff] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff]"
+              className="inline-flex items-center gap-2 text-sm font-bold text-[#013880] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff]"
             >
               Jadwal Reservasi
               <CalendarDays size={18} />

@@ -917,7 +917,7 @@ React.useEffect(() => {
               <div className="max-w-2xl">
                 <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 border border-white/15 text-blue-100 text-xs font-semibold mb-4">
                   <Shield className="w-3.5 h-3.5" />
-                  ITS FLEET MANAGEMENT SYSTEM
+                 myITS Transportasi Management
                 </div>
 
                 <h1 className="text-2xl sm:text-3xl font-bold text-white leading-tight">
@@ -1427,7 +1427,7 @@ React.useEffect(() => {
                 </p>
 
                 <p className="text-xs text-gray-400">
-                  ITS Fleet Management System
+                    myITS Transportasi Management
                 </p>
               </div>
             )}
@@ -1502,7 +1502,7 @@ React.useEffect(() => {
 
                 <div>
                   <p className="text-xs text-blue-200 font-semibold">
-                    ITS FLEET SYSTEM
+                      myITS Transportasi Management
                   </p>
                   <h3 className="text-sm font-bold text-white">
                     Status Dokumentasi
