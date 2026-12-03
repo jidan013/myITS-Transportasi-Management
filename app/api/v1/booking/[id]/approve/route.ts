@@ -8,20 +8,33 @@ export const PATCH = handle(async (req, { params }: { params: Promise<{ id: stri
   await requireAdmin(req);
   const id = parseId((await params).id);
 
-  const booking = await prisma.booking.findUnique({ where: { id } });
-  if (!booking) throw new HttpError(404, "Booking tidak ditemukan");
-  if (booking.status !== "menunggu") {
-    throw new HttpError(422, "Hanya booking berstatus menunggu yang dapat disetujui");
-  }
-  if (await isVehicleBooked(booking.vehicle_id, booking.tanggal_pinjam, booking.tanggal_kembali, id)) {
-    throw new HttpError(409, "Kendaraan sudah dibooking pada tanggal tersebut");
-  }
+  const data = await prisma.$transaction(
+    async (tx) => {
+      const booking = await tx.booking.findUnique({ where: { id } });
+      if (!booking) throw new HttpError(404, "Booking tidak ditemukan");
+      if (booking.status !== "menunggu") {
+        throw new HttpError(422, "Hanya booking berstatus menunggu yang dapat disetujui");
+      }
+      if (
+        await isVehicleBooked(
+          booking.vehicle_id,
+          booking.tanggal_pinjam,
+          booking.tanggal_kembali,
+          id,
+          tx,
+        )
+      ) {
+        throw new HttpError(409, "Kendaraan sudah dibooking pada tanggal tersebut");
+      }
 
-  const now = new Date();
-  const data = await prisma.booking.update({
-    where: { id },
-    data: { status: "disetujui", approved_at: now, reviewed_at: now },
-  });
+      const now = new Date();
+      return tx.booking.update({
+        where: { id },
+        data: { status: "disetujui", approved_at: now, reviewed_at: now },
+      });
+    },
+    { isolationLevel: "Serializable" },
+  );
 
   return NextResponse.json({
     success: true,

@@ -1,19 +1,29 @@
-import { NextResponse } from "next/server";
-import { handle, ok, readJson } from "@/server/http";
+import { handle, ok } from "@/server/http";
 import { prisma } from "@/server/prisma";
-import { requireAdmin } from "@/server/auth";
-import { vehicleCreateSchema } from "@/server/validators";
+import { BLOCKING_STATUSES, getLiveStatus, overlap, todayWIB } from "@/server/booking";
+
+export const dynamic = "force-dynamic";
 
 // GET /api/v1/vehicles (publik)
 export const GET = handle(async () => {
-  const data = await prisma.vehicle.findMany({ orderBy: { id: "asc" } });
-  return NextResponse.json({ success: true, data, total: data.length });
-});
+  const today = todayWIB();
 
-// POST /api/v1/vehicles (admin)
-export const POST = handle(async (req) => {
-  await requireAdmin(req);
-  const body = vehicleCreateSchema.parse(await readJson(req));
-  const data = await prisma.vehicle.create({ data: body });
-  return ok(data, { message: "Kendaraan berhasil ditambahkan" }, 201);
+  const rows = await prisma.vehicle.findMany({
+    orderBy: { id: "asc" },
+    include: {
+      bookings: {
+        where: { status: { in: BLOCKING_STATUSES }, ...overlap(today, today) },
+        select: { tanggal_kembali: true },
+        take: 1,
+      },
+    },
+  });
+
+  const data = rows.map(({ bookings, ...v }) => ({
+    ...v,
+    live_status: getLiveStatus(v, bookings.length),
+    kembali_pada: bookings[0]?.tanggal_kembali ?? null,
+  }));
+
+  return ok(data, { total: data.length });
 });

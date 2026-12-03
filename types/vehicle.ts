@@ -1,4 +1,5 @@
-export type VehicleStatus = "tersedia" | "dipinjam";
+export type VehicleStatus = "tersedia" | "tidak tersedia" | "sedang dipinjam";
+export type VehicleLiveStatus = "available" | "borrowed" | "maintenance";
 
 export interface Vehicle {
   id: number;
@@ -11,4 +12,6 @@ export interface Vehicle {
   status_ketersediaan: VehicleStatus;
   created_at: string;
   updated_at: string;
+  live_status?: VehicleLiveStatus;
+  kembali_pada?: string | null;
 }

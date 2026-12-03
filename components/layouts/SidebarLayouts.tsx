@@ -155,7 +155,7 @@ function useAdminSession() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// LOGO (sama dengan halaman landing myITS Facility Management)
+// LOGO (sama dengan halaman landing myITS Transportasi Management)
 // ─────────────────────────────────────────────────────────────────────────────
 
 function MyITSMark({ className }: { className?: string }) {
@@ -180,11 +180,11 @@ function BrandBlock({ href }: { href: string }) {
     <Link
       href={href}
       className="flex flex-col items-center gap-1 rounded-lg"
-      aria-label="myITS Facility Management"
+      aria-label="myITS Transportasi Management"
     >
       <MyITSMark className="h-auto w-[92px] text-[#013880] dark:text-primary" />
       <span className="text-[15px] font-semibold leading-tight text-foreground">
-        Facility Management
+        Transportasi Management
       </span>
     </Link>
   );

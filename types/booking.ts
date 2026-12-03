@@ -1,4 +1,4 @@
-import { Vehicle } from "./vehicle";
+export type BookingStatus = "menunggu" | "disetujui" | "ditolak";
 
 export type Booking = {
   id: number;
@@ -6,11 +6,14 @@ export type Booking = {
   nrp: string;
   unit_kerja: string;
   vehicle_id: number;
+  no_hp?: string | null;
+  tujuan?: string | null;
   tanggal_pinjam: string;
   tanggal_kembali: string;
   keperluan: string;
-  status_booking: "menunggu" | "disetujui" | "ditolak";
+  status: BookingStatus;
   e_surat?: string;
+  reviewed_at?: string | null;
   approved_at?: string | null;
   rejected_at?: string | null;
   created_at: string;
@@ -27,6 +30,7 @@ export type Booking = {
   peminjam?: string;
   timeline?: {
     diajukan: string;
+    ditinjau?: string;
     disetujui: string | null;
     ditolak: string | null;
   };
@@ -68,11 +72,11 @@ export interface CalendarEvent {
   vehicle_id: number;
 }
 
-// Untuk response getAllBookings dengan pagination
+// Untuk response getAllBookings
 export interface GetAllBookingsResponse {
   data: Booking[];
   total: number;
-  meta: {
+  meta?: {
     current_page: number;
     last_page: number;
     per_page: number;

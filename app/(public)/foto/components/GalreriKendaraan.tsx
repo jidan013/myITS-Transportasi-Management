@@ -1,4 +1,4 @@
- "use client";
+"use client";
 
 import Image from "next/image";
 import Link from "next/link";
@@ -17,7 +17,6 @@ import {
   Grid2X2,
   List,
   Search,
-  Truck,
   Wrench,
   X,
   ZoomIn,
@@ -30,10 +29,10 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { getVehicles } from "@/lib/services/vehicle"; 
+import type { Vehicle } from "@/types/vehicle";
 
-/* -------------------------------------------------------------------------- */
-/* TYPES                                                                      */
-/* -------------------------------------------------------------------------- */
+/* TYPES */
 
 type StatusType = "available" | "borrowed" | "maintenance";
 type FilterType = "Bus" | "Dinas" | "Resmi";
@@ -50,129 +49,81 @@ interface Kendaraan {
   kapasitas: string;
   filter: FilterType;
   badge?: string;
+  kembali?: string | null;
 }
 
-/* -------------------------------------------------------------------------- */
-/* DATA FOTO                                                                  */
-/* Pastikan nama file dan kapitalisasi path sama dengan yang ada di /public.  */
-/* -------------------------------------------------------------------------- */
+/* FOTO (dipetakan lewat plat, tanpa spasi) */
 
 const VEHICLE_IMAGE_MAP: Record<string, string[]> = {
-  L7808AE: [
-    "/FotoKendaraan/MANDIRI-1.png",
-    "/FotoKendaraan/MANDIRI-2.png",
-    "/FotoKendaraan/MANDIRI-3.png",
-  ],
-  L7684AP: [
-    "/FotoKendaraan/BNI-1.png",
-    "/FotoKendaraan/BNI-2.png",
-    "/FotoKendaraan/BNI-3.png",
-  ],
-  L7151AH: [
-    "/FotoKendaraan/SPS-1.png",
-    "/FotoKendaraan/SPS-2.png",
-    "/FotoKendaraan/SPS-3.png",
-  ],
-  L7608AP: [
-    "/FotoKendaraan/IKOMA-1.png",
-    "/FotoKendaraan/IKOMA-2.png",
-    "/FotoKendaraan/IKOMA-3.png",
-  ],
-  L1511EP: [
-    "/FotoKendaraan/L1511EP-1.png",
-    "/FotoKendaraan/L1511EP-2.png",
-    "/FotoKendaraan/L1511EP-3.png",
-  ],
-  L1502BP: [
-    "/FotoKendaraan/L1502BP-1.png",
-    "/FotoKendaraan/L1502BP-2.png",
-    "/FotoKendaraan/L1502BP-3.png",
-  ],
-  L1031CP: [
-    "/FotoKendaraan/L1031CP-1.png",
-    "/FotoKendaraan/L1031CP-2.png",
-    "/FotoKendaraan/L1031CP-3.png",
-  ],
-  L1393DL: [
-    "/FotoKendaraan/L1393DL-1.png",
-    "/FotoKendaraan/L1393DL-2.png",
-    "/FotoKendaraan/L1393DL-3.png",
-  ],
-  L1843OD: [
-    "/FotoKendaraan/HYUNDAI-1.png",
-    "/FotoKendaraan/HYUNDAI-2.png",
-    "/FotoKendaraan/HYUNDAI-3.png",
-  ],
-  L1081OE: [
-    "/FotoKendaraan/L1081OE-1.png",
-    "/FotoKendaraan/L1081OE-2.png",
-    "/FotoKendaraan/L1081OE-3.png",
-  ],
-  L1080OE: [
-    "/FotoKendaraan/L1080OE-1.png",
-    "/FotoKendaraan/L1080OE-2.png",
-    "/FotoKendaraan/L1080OE-3.png",
-  ],
+  L7808AE: ["/FotoKendaraan/MANDIRI-1.png", "/FotoKendaraan/MANDIRI-2.png", "/FotoKendaraan/MANDIRI-3.png"],
+  L7684AP: ["/FotoKendaraan/BNI-1.png", "/FotoKendaraan/BNI-2.png", "/FotoKendaraan/BNI-3.png"],
+  L7151AH: ["/FotoKendaraan/SPS-1.png", "/FotoKendaraan/SPS-2.png", "/FotoKendaraan/SPS-3.png"],
+  L7608AP: ["/FotoKendaraan/IKOMA-1.png", "/FotoKendaraan/IKOMA-2.png", "/FotoKendaraan/IKOMA-3.png"],
+  L1511EP: ["/FotoKendaraan/L1511EP-1.png", "/FotoKendaraan/L1511EP-2.png", "/FotoKendaraan/L1511EP-3.png"],
+  L1502BP: ["/FotoKendaraan/L1502BP-1.png", "/FotoKendaraan/L1502BP-2.png", "/FotoKendaraan/L1502BP-3.png"],
+  L1031CP: ["/FotoKendaraan/L1031CP-1.png", "/FotoKendaraan/L1031CP-2.png", "/FotoKendaraan/L1031CP-3.png"],
+  L1393DL: ["/FotoKendaraan/L1393DL-1.png", "/FotoKendaraan/L1393DL-2.png", "/FotoKendaraan/L1393DL-3.png"],
+  L1843OD: ["/FotoKendaraan/HYUNDAI-1.png", "/FotoKendaraan/HYUNDAI-2.png", "/FotoKendaraan/HYUNDAI-3.png"],
+  L1081OE: ["/FotoKendaraan/L1081OE-1.png", "/FotoKendaraan/L1081OE-2.png", "/FotoKendaraan/L1081OE-3.png"],
+  L1080OE: ["/FotoKendaraan/L1080OE-1.png", "/FotoKendaraan/L1080OE-2.png", "/FotoKendaraan/L1080OE-3.png"],
   DEFAULT: ["/FotoKendaraan/Default.jpeg"],
 };
 
-function normalizePlate(plate: string) {
-  return plate.replace(/\s+/g, "").toUpperCase();
+const normalizePlate = (plate: string) => plate.replace(/\s+/g, "").toUpperCase();
+const resolveImages = (plate: string): string[] =>
+  VEHICLE_IMAGE_MAP[normalizePlate(plate)] ?? VEHICLE_IMAGE_MAP.DEFAULT;
+
+/* MAPPER DATA API -> TAMPILAN */
+
+function jenisToFilter(jenis: string): FilterType {
+  const j = jenis.toLowerCase();
+  if (j.includes("bus")) return "Bus";
+  if (j.includes("sedan")) return "Resmi";
+  return "Dinas";
 }
 
-function resolveImages(plate: string): string[] {
-  return VEHICLE_IMAGE_MAP[normalizePlate(plate)] ?? VEHICLE_IMAGE_MAP.DEFAULT;
+function toKendaraan(v: Vehicle): Kendaraan {
+  const status: StatusType =
+    v.live_status ?? (v.status_ketersediaan === "tersedia" ? "available" : "maintenance");
+  const jenis = v.jenis_kendaraan;
+  const j = jenis.toLowerCase();
+  return {
+    id: v.id,
+    nama: v.nama_kendaraan,
+    jenis,
+    plat: v.nomor_polisi,
+    warna: v.warna_kendaraan,
+    bbm: v.bahan_bakar,
+    kapasitas: `${v.kapasitas_penumpang} Orang`,
+    status,
+    filter: jenisToFilter(jenis),
+    kembali: v.kembali_pada ?? null,
+    badge:
+      status === "maintenance"
+        ? "LOG PEMELIHARAAN"
+        : j === "bus"
+          ? "ARMADA BUS"
+          : j === "sedan"
+            ? "RESMI"
+            : undefined,
+  };
 }
 
-/* -------------------------------------------------------------------------- */
-/* DATA KENDARAAN                                                             */
-/* Data ini dipertahankan dari source awal. Hubungkan ke API jika diperlukan. */
-/* -------------------------------------------------------------------------- */
-
-const VEHICLES: Kendaraan[] = [
-  { id: 1, nama: "BUS MANDIRI", jenis: "Bus", plat: "L 7808 AE", warna: "Putih Biru", bbm: "Dexlite", status: "available", kapasitas: "35 Orang", filter: "Bus", badge: "ARMADA BUS" },
-  { id: 2, nama: "BUS BNI", jenis: "Bus", plat: "L 7684 AP", warna: "Putih Oren", bbm: "Dexlite", status: "available", kapasitas: "28 Orang", filter: "Bus", badge: "ARMADA BUS" },
-  { id: 3, nama: "BUS SPS", jenis: "Bus", plat: "L 7151 AH", warna: "Putih Biru", bbm: "Dexlite", status: "available", kapasitas: "28 Orang", filter: "Bus" },
-  { id: 4, nama: "BUS IKOMA", jenis: "Bus", plat: "L 7608 AP", warna: "Putih Biru", bbm: "Dexlite", status: "available", kapasitas: "27 Orang", filter: "Bus" },
-  { id: 5, nama: "HAICE", jenis: "Microbus", plat: "L 7010 N", warna: "Hitam", bbm: "Dexlite", status: "available", kapasitas: "14 Orang", filter: "Bus", badge: "LOG PEMELIHARAAN" },
-  { id: 6, nama: "HYUNDAI", jenis: "Kendaraan Dinas", plat: "L 1843 OD", warna: "Hitam", bbm: "Dexlite", status: "available", kapasitas: "5 Orang", filter: "Dinas" },
-  { id: 7, nama: "SEDAN VIOS XSK ITS", jenis: "Sedan", plat: "L 1069 OD", warna: "Hitam", bbm: "Pertamax", status: "available", kapasitas: "3 Orang", filter: "Resmi", badge: "RESMI" },
-  { id: 8, nama: "SEDAN ALTIS XWR4", jenis: "Sedan", plat: "L 1081 OE", warna: "Hitam", bbm: "Pertamax", status: "available", kapasitas: "3 Orang", filter: "Resmi", badge: "RESMI" },
-  { id: 9, nama: "SEDAN ALTIS XWR3", jenis: "Sedan", plat: "L 1080 OE", warna: "Hitam", bbm: "Pertamax", status: "borrowed", kapasitas: "3 Orang", filter: "Resmi" },
-  { id: 10, nama: "INNOVA XDPP", jenis: "MPV", plat: "L 1511 EP", warna: "Hitam", bbm: "Dexlite", status: "available", kapasitas: "5 Orang", filter: "Dinas" },
-  { id: 11, nama: "INNOVA XFTSPK", jenis: "MPV", plat: "L 1852 AP", warna: "Hitam", bbm: "Pertamax", status: "maintenance", kapasitas: "5 Orang", filter: "Dinas", badge: "LOG PEMELIHARAAN" },
-  { id: 12, nama: "INNOVA X ELEKTRO", jenis: "MPV", plat: "L 1502 BP", warna: "Abu-abu", bbm: "Pertamax", status: "available", kapasitas: "5 Orang", filter: "Dinas" },
-  { id: 13, nama: "INNOVA XDRPM", jenis: "MPV", plat: "L 1059 AP", warna: "Hijau", bbm: "Pertamax", status: "available", kapasitas: "5 Orang", filter: "Dinas" },
-  { id: 14, nama: "AVANZA XDKG", jenis: "MPV", plat: "L 1031 CP", warna: "Hitam", bbm: "Pertamax", status: "available", kapasitas: "5 Orang", filter: "Dinas" },
-  { id: 15, nama: "AVANZA X INFORMATIKA", jenis: "MPV", plat: "L 6001 DP", warna: "Putih", bbm: "Pertamax", status: "available", kapasitas: "5 Orang", filter: "Dinas" },
-  { id: 16, nama: "AVANZA XBURB", jenis: "MPV", plat: "L 1393 DL", warna: "Silver", bbm: "Pertamax", status: "available", kapasitas: "5 Orang", filter: "Dinas" },
-  { id: 17, nama: "AVANZA XBK", jenis: "MPV", plat: "L 1068 OD", warna: "Silver", bbm: "Pertamax", status: "available", kapasitas: "5 Orang", filter: "Dinas" },
-  { id: 18, nama: "AVANZA XBSP", jenis: "MPV", plat: "L 1171 OD", warna: "Silver", bbm: "Pertamax", status: "available", kapasitas: "5 Orang", filter: "Dinas" },
-];
+function formatTanggal(iso: string) {
+  return new Date(iso).toLocaleDateString("id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
 
 const PAGE_SIZE = 12;
-const BLUE = "#013C9E";
-const YELLOW = "#FFBD07";
 
-const STATUS_META: Record<StatusType, { label: string; style: string; icon: ReactNode; dot: string }> = {
-  available: {
-    label: "TERSEDIA",
-    style: "border-emerald-200 bg-emerald-50 text-emerald-700",
-    icon: <CheckCircle2 className="h-3.5 w-3.5" />,
-    dot: "bg-emerald-500",
-  },
-  borrowed: {
-    label: "DIPINJAM",
-    style: "border-blue-200 bg-blue-50 text-blue-700",
-    icon: <Clock3 className="h-3.5 w-3.5" />,
-    dot: "bg-blue-500",
-  },
-  maintenance: {
-    label: "PERAWATAN",
-    style: "border-amber-200 bg-amber-50 text-amber-700",
-    icon: <Wrench className="h-3.5 w-3.5" />,
-    dot: "bg-amber-500",
-  },
+const STATUS_META: Record<StatusType, { label: string; style: string; dot: string }> = {
+  available: { label: "TERSEDIA", style: "border-emerald-200 bg-emerald-50 text-emerald-700", dot: "bg-emerald-500" },
+  borrowed: { label: "DIPINJAM", style: "border-blue-200 bg-blue-50 text-blue-700", dot: "bg-blue-500" },
+  maintenance: { label: "PERAWATAN", style: "border-amber-200 bg-amber-50 text-amber-700", dot: "bg-amber-500" },
 };
 
 const FILTERS: Array<{ key: "Semua" | FilterType; label: string }> = [
@@ -189,9 +140,7 @@ const STATUS_FILTERS: Array<{ key: "Semua" | StatusType; label: string }> = [
   { key: "maintenance", label: "Perawatan" },
 ];
 
-/* -------------------------------------------------------------------------- */
-/* SMALL COMPONENTS                                                           */
-/* -------------------------------------------------------------------------- */
+/* SMALL COMPONENTS */
 
 function StatusBadge({ status }: { status: StatusType }) {
   const meta = STATUS_META[status];
@@ -212,11 +161,7 @@ function Tag({ children }: { children: ReactNode }) {
 }
 
 function KpiCard({
-  icon,
-  label,
-  value,
-  description,
-  tone = "blue",
+  icon, label, value, description, tone = "blue",
 }: {
   icon: ReactNode;
   label: string;
@@ -230,15 +175,10 @@ function KpiCard({
     amber: "bg-amber-50 text-amber-700",
     red: "bg-rose-50 text-rose-700",
   };
-
   return (
     <div className="min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className={`mb-4 flex h-10 w-10 items-center justify-center rounded-xl ${tones[tone]}`}>
-        {icon}
-      </div>
-      <p className="mb-1 text-[10px] font-extrabold uppercase tracking-[0.14em] text-slate-400">
-        {label}
-      </p>
+      <div className={`mb-4 flex h-10 w-10 items-center justify-center rounded-xl ${tones[tone]}`}>{icon}</div>
+      <p className="mb-1 text-[10px] font-extrabold uppercase tracking-[0.14em] text-slate-400">{label}</p>
       <p className="text-2xl font-black leading-tight text-slate-900">{value} Unit</p>
       <p className="mt-1 text-xs text-slate-500">{description}</p>
     </div>
@@ -246,10 +186,7 @@ function KpiCard({
 }
 
 function FilterSelect({
-  icon,
-  value,
-  options,
-  onChange,
+  icon, value, options, onChange,
 }: {
   icon: ReactNode;
   value: string;
@@ -261,13 +198,11 @@ function FilterSelect({
       <span className="shrink-0 text-slate-400">{icon}</span>
       <select
         value={value}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={(e) => onChange(e.target.value)}
         className="w-full min-w-0 appearance-none bg-transparent pr-5 text-sm font-semibold text-slate-700 outline-none"
       >
-        {options.map((option) => (
-          <option key={option.key} value={option.key}>
-            {option.label}
-          </option>
+        {options.map((o) => (
+          <option key={o.key} value={o.key}>{o.label}</option>
         ))}
       </select>
       <ChevronDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-slate-400" />
@@ -275,17 +210,9 @@ function FilterSelect({
   );
 }
 
-/* -------------------------------------------------------------------------- */
-/* VEHICLE CARD                                                               */
-/* -------------------------------------------------------------------------- */
+/* VEHICLE CARD */
 
-function VehicleCard({
-  vehicle,
-  onOpen,
-}: {
-  vehicle: Kendaraan;
-  onOpen: (vehicle: Kendaraan) => void;
-}) {
+function VehicleCard({ vehicle, onOpen }: { vehicle: Kendaraan; onOpen: (v: Kendaraan) => void }) {
   const images = resolveImages(vehicle.plat);
   const badgeClass =
     vehicle.badge === "ARMADA BUS"
@@ -314,26 +241,21 @@ function VehicleCard({
           className="object-cover transition-transform duration-500 group-hover:scale-105"
           sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
         />
-
         {vehicle.badge && (
           <span className={`absolute left-3 top-3 rounded-md px-2.5 py-1 text-[9px] font-extrabold tracking-wide shadow-sm ${badgeClass}`}>
             {vehicle.badge}
           </span>
         )}
-
         <div className="absolute inset-0 bg-gradient-to-t from-slate-950/55 via-transparent to-transparent opacity-70" />
-
         {images.length > 1 && (
           <span className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-md bg-black/65 px-2 py-1 text-[10px] font-bold text-white backdrop-blur">
             <Camera className="h-3 w-3" />
             {images.length} Foto
           </span>
         )}
-
         <span className="absolute bottom-3 right-3 flex h-9 w-9 items-center justify-center rounded-full bg-white/95 text-slate-700 opacity-0 shadow-lg transition group-hover:opacity-100">
           <ZoomIn className="h-4 w-4" />
         </span>
-
         <div className="absolute bottom-3 left-3">
           <p className="text-xs font-bold tracking-wide text-white">{vehicle.plat}</p>
         </div>
@@ -342,22 +264,22 @@ function VehicleCard({
       <div className="space-y-3 p-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h3 className="truncate text-sm font-extrabold text-slate-900">
-              {vehicle.nama}
-            </h3>
+            <h3 className="truncate text-sm font-extrabold text-slate-900">{vehicle.nama}</h3>
             <p className="mt-1 text-xs text-slate-500">{vehicle.jenis}</p>
           </div>
           <StatusBadge status={vehicle.status} />
         </div>
-
         <div className="flex flex-wrap gap-1.5 border-t border-slate-100 pt-3">
           <Tag>{vehicle.warna}</Tag>
           <Tag>{vehicle.kapasitas}</Tag>
           <Tag>{vehicle.bbm}</Tag>
         </div>
-
         <div className="flex items-center justify-between text-[11px] font-bold text-[#013C9E]">
-          <span>Lihat detail kendaraan</span>
+          <span>
+            {vehicle.status === "borrowed" && vehicle.kembali
+              ? `Kembali ${formatTanggal(vehicle.kembali)}`
+              : "Lihat detail kendaraan"}
+          </span>
           <ChevronRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
         </div>
       </div>
@@ -365,19 +287,10 @@ function VehicleCard({
   );
 }
 
-/* -------------------------------------------------------------------------- */
-/* VEHICLE LIST ROW                                                           */
-/* -------------------------------------------------------------------------- */
+/* VEHICLE LIST ROW */
 
-function VehicleRow({
-  vehicle,
-  onOpen,
-}: {
-  vehicle: Kendaraan;
-  onOpen: (vehicle: Kendaraan) => void;
-}) {
+function VehicleRow({ vehicle, onOpen }: { vehicle: Kendaraan; onOpen: (v: Kendaraan) => void }) {
   const images = resolveImages(vehicle.plat);
-
   return (
     <motion.button
       type="button"
@@ -391,20 +304,13 @@ function VehicleRow({
       aria-label={`Lihat detail ${vehicle.nama}`}
     >
       <div className="relative h-20 w-28 shrink-0 overflow-hidden rounded-xl bg-slate-100 sm:h-24 sm:w-36">
-        <Image
-          src={images[0]}
-          alt={`Foto ${vehicle.nama}`}
-          fill
-          className="object-cover"
-          sizes="144px"
-        />
+        <Image src={images[0]} alt={`Foto ${vehicle.nama}`} fill className="object-cover" sizes="144px" />
         {images.length > 1 && (
           <span className="absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-bold text-white">
             {images.length} foto
           </span>
         )}
       </div>
-
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
@@ -424,28 +330,20 @@ function VehicleRow({
   );
 }
 
-/* -------------------------------------------------------------------------- */
-/* PHOTO GALLERY MODAL                                                        */
-/* -------------------------------------------------------------------------- */
+/* PHOTO GALLERY MODAL */
 
-function PhotoGalleryModal({
-  vehicle,
-  onClose,
-}: {
-  vehicle: Kendaraan;
-  onClose: () => void;
-}) {
+function PhotoGalleryModal({ vehicle, onClose }: { vehicle: Kendaraan; onClose: () => void }) {
   const images = resolveImages(vehicle.plat);
   const [currentIndex, setCurrentIndex] = useState(0);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const previousOverflow = useRef("");
 
   const goPrevious = useCallback(() => {
-    setCurrentIndex((index) => (index === 0 ? images.length - 1 : index - 1));
+    setCurrentIndex((i) => (i === 0 ? images.length - 1 : i - 1));
   }, [images.length]);
 
   const goNext = useCallback(() => {
-    setCurrentIndex((index) => (index + 1) % images.length);
+    setCurrentIndex((i) => (i + 1) % images.length);
   }, [images.length]);
 
   useEffect(() => {
@@ -453,12 +351,11 @@ function PhotoGalleryModal({
     document.body.style.overflow = "hidden";
     closeButtonRef.current?.focus();
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-      if (event.key === "ArrowLeft") goPrevious();
-      if (event.key === "ArrowRight") goNext();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+      if (e.key === "ArrowLeft") goPrevious();
+      if (e.key === "ArrowRight") goNext();
     };
-
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
@@ -480,8 +377,8 @@ function PhotoGalleryModal({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/80 p-3 backdrop-blur-sm sm:p-6"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
       }}
     >
       <motion.section
@@ -585,19 +482,20 @@ function PhotoGalleryModal({
           )}
 
           <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 sm:p-5">
-            {details.map((detail) => (
-              <div key={detail.label} className="rounded-xl border border-slate-100 bg-slate-50 px-4 py-3">
-                <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  {detail.label}
-                </p>
-                <p className="text-sm font-bold text-slate-800">{detail.value}</p>
+            {details.map((d) => (
+              <div key={d.label} className="rounded-xl border border-slate-100 bg-slate-50 px-4 py-3">
+                <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">{d.label}</p>
+                <p className="text-sm font-bold text-slate-800">{d.value}</p>
               </div>
             ))}
             <div className="rounded-xl border border-slate-100 bg-slate-50 px-4 py-3">
-              <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Status
-              </p>
+              <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Status</p>
               <StatusBadge status={vehicle.status} />
+              {vehicle.status === "borrowed" && vehicle.kembali && (
+                <p className="mt-2 text-[11px] text-slate-500">
+                  Kembali: {formatTanggal(vehicle.kembali)}
+                </p>
+              )}
             </div>
           </div>
         </div>
@@ -606,11 +504,13 @@ function PhotoGalleryModal({
   );
 }
 
-/* -------------------------------------------------------------------------- */
-/* MAIN PAGE                                                                  */
-/* -------------------------------------------------------------------------- */
+/* MAIN PAGE */
 
 export default function GaleriKendaraan() {
+  const [vehicles, setVehicles] = useState<Kendaraan[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+
   const [selectedVehicle, setSelectedVehicle] = useState<Kendaraan | null>(null);
   const [category, setCategory] = useState<"Semua" | FilterType>("Semua");
   const [status, setStatus] = useState<"Semua" | StatusType>("Semua");
@@ -618,28 +518,43 @@ export default function GaleriKendaraan() {
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
 
-  const total = VEHICLES.length;
-  const availableCount = VEHICLES.filter((vehicle) => vehicle.status === "available").length;
-  const borrowedCount = VEHICLES.filter((vehicle) => vehicle.status === "borrowed").length;
-  const maintenanceCount = VEHICLES.filter((vehicle) => vehicle.status === "maintenance").length;
+  useEffect(() => {
+  let cancelled = false;
+  getVehicles()
+    .then((rows: Vehicle[]) => {
+      if (!cancelled) setVehicles(rows.map(toKendaraan));
+    })
+    .catch(() => {
+      if (!cancelled) setError(true);
+    })
+    .finally(() => {
+      if (!cancelled) setLoading(false);
+    });
+  return () => {
+    cancelled = true;
+  };
+}, []);
+
+  const total = vehicles.length;
+  const availableCount = vehicles.filter((v) => v.status === "available").length;
+  const borrowedCount = vehicles.filter((v) => v.status === "borrowed").length;
+  const maintenanceCount = vehicles.filter((v) => v.status === "maintenance").length;
 
   const filteredVehicles = useMemo(() => {
     const keyword = query.trim().toLowerCase();
-
-    return VEHICLES.filter((vehicle) => {
-      const matchCategory = category === "Semua" || vehicle.filter === category;
-      const matchStatus = status === "Semua" || vehicle.status === status;
+    return vehicles.filter((v) => {
+      const matchCategory = category === "Semua" || v.filter === category;
+      const matchStatus = status === "Semua" || v.status === status;
       const matchSearch =
         !keyword ||
-        vehicle.nama.toLowerCase().includes(keyword) ||
-        vehicle.jenis.toLowerCase().includes(keyword) ||
-        vehicle.plat.toLowerCase().includes(keyword) ||
-        vehicle.warna.toLowerCase().includes(keyword) ||
-        vehicle.bbm.toLowerCase().includes(keyword);
-
+        v.nama.toLowerCase().includes(keyword) ||
+        v.jenis.toLowerCase().includes(keyword) ||
+        v.plat.toLowerCase().includes(keyword) ||
+        v.warna.toLowerCase().includes(keyword) ||
+        v.bbm.toLowerCase().includes(keyword);
       return matchCategory && matchStatus && matchSearch;
     });
-  }, [category, status, query]);
+  }, [vehicles, category, status, query]);
 
   const visibleVehicles = filteredVehicles.slice(0, visibleCount);
   const hasMore = visibleCount < filteredVehicles.length;
@@ -652,19 +567,13 @@ export default function GaleriKendaraan() {
     setVisibleCount(PAGE_SIZE);
   }, []);
 
-  const openVehicle = useCallback((vehicle: Kendaraan) => {
-    setSelectedVehicle(vehicle);
-  }, []);
-
-  const closeVehicle = useCallback(() => {
-    setSelectedVehicle(null);
-  }, []);
+  const openVehicle = useCallback((v: Kendaraan) => setSelectedVehicle(v), []);
+  const closeVehicle = useCallback(() => setSelectedVehicle(null), []);
 
   const updateCategory = (value: string) => {
     setCategory(value as "Semua" | FilterType);
     setVisibleCount(PAGE_SIZE);
   };
-
   const updateStatus = (value: string) => {
     setStatus(value as "Semua" | StatusType);
     setVisibleCount(PAGE_SIZE);
@@ -673,7 +582,6 @@ export default function GaleriKendaraan() {
   return (
     <MotionConfig reducedMotion="user">
       <main className="w-full space-y-6 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-        {/* HEADER - mengikuti pola dashboard utilisasi */}
         <motion.header
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
@@ -688,9 +596,7 @@ export default function GaleriKendaraan() {
               <ChevronRight className="h-3 w-3 text-slate-300" />
               <span className="text-slate-500">Galeri Foto</span>
             </nav>
-            <h1 className="text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">
-              Galeri Foto Kendaraan
-            </h1>
+            <h1 className="text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">Galeri Foto Kendaraan</h1>
             <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-500">
               Dokumentasi visual armada kendaraan ITS beserta informasi spesifikasi dan status ketersediaan setiap kendaraan.
             </p>
@@ -722,7 +628,6 @@ export default function GaleriKendaraan() {
           </div>
         </motion.header>
 
-        {/* FILTER BAR */}
         <motion.section
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
@@ -740,26 +645,16 @@ export default function GaleriKendaraan() {
             )}
           </div>
 
-          <FilterSelect
-            icon={<CarFront className="h-4 w-4" />}
-            value={category}
-            onChange={updateCategory}
-            options={FILTERS}
-          />
-          <FilterSelect
-            icon={<Activity className="h-4 w-4" />}
-            value={status}
-            onChange={updateStatus}
-            options={STATUS_FILTERS}
-          />
+          <FilterSelect icon={<CarFront className="h-4 w-4" />} value={category} onChange={updateCategory} options={FILTERS} />
+          <FilterSelect icon={<Activity className="h-4 w-4" />} value={status} onChange={updateStatus} options={STATUS_FILTERS} />
 
           <div className="flex min-w-[220px] flex-1 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 sm:ml-auto sm:max-w-sm">
             <Search className="h-4 w-4 shrink-0 text-slate-400" />
             <input
               type="search"
               value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
+              onChange={(e) => {
+                setQuery(e.target.value);
                 setVisibleCount(PAGE_SIZE);
               }}
               placeholder="Cari nama, plat, jenis, warna..."
@@ -792,44 +687,18 @@ export default function GaleriKendaraan() {
           ) : null}
         </motion.section>
 
-        {/* KPI CARDS */}
         <motion.section
           initial={{ opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.35, delay: 0.08 }}
           className="flex flex-wrap gap-4"
         >
-          <KpiCard
-            icon={<CarFront className="h-5 w-5" />}
-            label="Total Kendaraan"
-            value={total}
-            description="Seluruh armada terdaftar"
-            tone="blue"
-          />
-          <KpiCard
-            icon={<CheckCircle2 className="h-5 w-5" />}
-            label="Tersedia"
-            value={availableCount}
-            description="Siap digunakan"
-            tone="green"
-          />
-          <KpiCard
-            icon={<Bus className="h-5 w-5" />}
-            label="Dipinjam"
-            value={borrowedCount}
-            description="Sedang digunakan"
-            tone="amber"
-          />
-          <KpiCard
-            icon={<Wrench className="h-5 w-5" />}
-            label="Perawatan"
-            value={maintenanceCount}
-            description="Dalam pemeliharaan"
-            tone="red"
-          />
+          <KpiCard icon={<CarFront className="h-5 w-5" />} label="Total Kendaraan" value={total} description="Seluruh armada terdaftar" tone="blue" />
+          <KpiCard icon={<CheckCircle2 className="h-5 w-5" />} label="Tersedia" value={availableCount} description="Siap digunakan" tone="green" />
+          <KpiCard icon={<Bus className="h-5 w-5" />} label="Dipinjam" value={borrowedCount} description="Sedang digunakan hari ini" tone="amber" />
+          <KpiCard icon={<Wrench className="h-5 w-5" />} label="Perawatan" value={maintenanceCount} description="Dalam pemeliharaan" tone="red" />
         </motion.section>
 
-        {/* SECTION TITLE + COUNT */}
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
             <h2 className="text-base font-black text-slate-900">Dokumentasi Armada</h2>
@@ -843,8 +712,15 @@ export default function GaleriKendaraan() {
           </p>
         </div>
 
-        {/* VEHICLE GRID / LIST */}
-        {visibleVehicles.length === 0 ? (
+        {loading ? (
+          <div className="rounded-2xl border border-slate-200 bg-white py-16 text-center text-sm text-slate-500 shadow-sm">
+            Memuat data kendaraan...
+          </div>
+        ) : error ? (
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 py-16 text-center text-sm font-semibold text-rose-700">
+            Gagal memuat data kendaraan. Coba muat ulang halaman.
+          </div>
+        ) : visibleVehicles.length === 0 ? (
           <div className="rounded-2xl border border-slate-200 bg-white py-16 text-center shadow-sm">
             <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
               <Search className="h-6 w-6" />
@@ -870,8 +746,8 @@ export default function GaleriKendaraan() {
             }}
             className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
           >
-            {visibleVehicles.map((vehicle) => (
-              <VehicleCard key={vehicle.id} vehicle={vehicle} onOpen={openVehicle} />
+            {visibleVehicles.map((v) => (
+              <VehicleCard key={v.id} vehicle={v} onOpen={openVehicle} />
             ))}
           </motion.div>
         ) : (
@@ -885,18 +761,17 @@ export default function GaleriKendaraan() {
             }}
             className="space-y-3"
           >
-            {visibleVehicles.map((vehicle) => (
-              <VehicleRow key={vehicle.id} vehicle={vehicle} onOpen={openVehicle} />
+            {visibleVehicles.map((v) => (
+              <VehicleRow key={v.id} vehicle={v} onOpen={openVehicle} />
             ))}
           </motion.div>
         )}
 
-        {/* LOAD MORE */}
         {hasMore && (
           <div className="flex flex-col items-center gap-2 pt-2">
             <button
               type="button"
-              onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
+              onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
               className="rounded-xl bg-[#013C9E] px-7 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#012f80]"
             >
               Muat Lebih Banyak
@@ -907,20 +782,15 @@ export default function GaleriKendaraan() {
           </div>
         )}
 
-        {/* FOOTNOTE */}
         <div className="flex items-center gap-2 border-t border-slate-200 pt-4 text-[11px] text-slate-400">
           <Camera className="h-3.5 w-3.5" />
-          <span>Foto dan informasi kendaraan ditampilkan berdasarkan data yang tersedia pada aplikasi.</span>
+          <span>Status dipinjam dihitung dari peminjaman yang disetujui untuk hari ini.</span>
         </div>
       </main>
 
       <AnimatePresence>
         {selectedVehicle && (
-          <PhotoGalleryModal
-            key={selectedVehicle.id}
-            vehicle={selectedVehicle}
-            onClose={closeVehicle}
-          />
+          <PhotoGalleryModal key={selectedVehicle.id} vehicle={selectedVehicle} onClose={closeVehicle} />
         )}
       </AnimatePresence>
     </MotionConfig>

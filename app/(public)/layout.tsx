@@ -3,8 +3,8 @@ import type { Metadata } from "next";
 
 
 export const metadata: Metadata = {
-  title: "Landing - myITS Facility Transportasi ITS",
-  description: "myITS Facility Transportasi ITS",
+  title: "myITS Transportasi Management",
+  description: "myITS Transportasi Management",
   icons: {
     icon: "/favicon.ico",
   },

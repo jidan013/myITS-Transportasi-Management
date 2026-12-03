@@ -93,19 +93,26 @@ export const POST = handle(async (req) => {
 
   const vehicle = await prisma.vehicle.findUnique({ where: { id: body.vehicle_id } });
   if (!vehicle) throw new HttpError(404, "Kendaraan tidak ditemukan");
+  if (vehicle.status_ketersediaan !== "tersedia") {
+    throw new HttpError(409, "Kendaraan sedang tidak tersedia");
+  }
 
   const pending = await prisma.booking.count({ where: { nrp: body.nrp, status: "menunggu" } });
   if (pending >= 5) {
     throw new HttpError(429, "Masih ada terlalu banyak pengajuan yang menunggu untuk NRP ini");
   }
 
-  if (await isVehicleBooked(vehicle.id, start, end)) {
-    throw new HttpError(409, "Kendaraan sudah dibooking pada tanggal tersebut");
-  }
-
-  const data = await prisma.booking.create({
-    data: { ...body, tanggal_pinjam: start, tanggal_kembali: end, status: "menunggu" },
-    include: { vehicle: true },
-  });
+  const data = await prisma.$transaction(
+    async (tx) => {
+      if (await isVehicleBooked(vehicle.id, start, end, undefined, tx)) {
+        throw new HttpError(409, "Kendaraan sudah dibooking pada tanggal tersebut");
+      }
+      return tx.booking.create({
+        data: { ...body, tanggal_pinjam: start, tanggal_kembali: end, status: "menunggu" },
+        include: { vehicle: true },
+      });
+    },
+    { isolationLevel: "Serializable" },
+  );
   return ok(toOwnBooking(data), { message: "Peminjaman berhasil diajukan" }, 201);
 });
