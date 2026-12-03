@@ -1,0 +1,416 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* ─── THEME TOKENS (Tailwind v4) ─────────────────────────────────────────── */
+
+@theme inline {
+  /* Fonts: --font-inter datang dari next/font di layout.tsx */
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Semantic colors */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-hover: var(--hover);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  /* Charts */
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  /* Sidebar */
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /* ITS brand (otomatis jadi bg-its-primary, text-its-accent, border-its-secondary, dst.) */
+  --color-its-primary: #003f88;
+  --color-its-secondary: #0056d2;
+  --color-its-accent: #4fa3ff;
+  --color-its-hover: #2563eb;
+  --color-its-light: #eef5ff;
+
+  /* Radius */
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  /* Animations (otomatis jadi animate-fade-up, animate-float, dst.) */
+  --animate-fade-up: fadeUp 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-fade-in: fadeIn 0.6s ease both;
+  --animate-slide-left: slideInLeft 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-slide-right: slideInRight 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-scale-in: scaleIn 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-float: float 3s ease-in-out infinite;
+  --animate-pulse-soft: pulseSoft 2s ease-in-out infinite;
+
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(24px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes slideInLeft {
+    from { opacity: 0; transform: translateX(-32px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+  @keyframes slideInRight {
+    from { opacity: 0; transform: translateX(32px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+  @keyframes scaleIn {
+    from { opacity: 0; transform: scale(0.95); }
+    to { opacity: 1; transform: scale(1); }
+  }
+  @keyframes pulseSoft {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.6; }
+  }
+  @keyframes float {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-8px); }
+  }
+}
+
+/* ─── LIGHT MODE ─────────────────────────────────────────────────────────── */
+
+:root {
+  --radius: 0.625rem;
+
+  /* ITS Blue */
+  --primary: #003f88;
+  --primary-foreground: #ffffff;
+  --secondary: #0056d2;
+  --secondary-foreground: #ffffff;
+  --accent: #4fa3ff;
+  --accent-foreground: #003f88;
+  --hover: #2563eb;
+
+  /* Surfaces */
+  --background: #f8fafc;
+  --foreground: #0f172a;
+  --card: #ffffff;
+  --card-foreground: #0f172a;
+  --popover: #ffffff;
+  --popover-foreground: #0f172a;
+
+  /* Muted */
+  --muted: #eef5ff;
+  --muted-foreground: #64748b;
+
+  /* Destructive */
+  --destructive: #ef4444;
+  --destructive-foreground: #ffffff;
+
+  /* Borders */
+  --border: #e2e8f0;
+  --input: #e2e8f0;
+  --ring: #003f88;
+
+  /* Charts */
+  --chart-1: #003f88;
+  --chart-2: #0056d2;
+  --chart-3: #4fa3ff;
+  --chart-4: #2563eb;
+  --chart-5: #60a5fa;
+
+  /* Sidebar */
+  --sidebar: #ffffff;
+  --sidebar-foreground: #0f172a;
+  --sidebar-primary: #003f88;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #eef5ff;
+  --sidebar-accent-foreground: #003f88;
+  --sidebar-border: #e2e8f0;
+  --sidebar-ring: #003f88;
+
+  /* Effects */
+  --glass-bg: rgb(255 255 255 / 0.7);
+  --glass-border: rgb(255 255 255 / 0.2);
+  --shadow-premium:
+    0 4px 24px -6px rgb(0 63 136 / 0.08), 0 1px 3px -1px rgb(0 63 136 / 0.04);
+  --gradient-from: #003f88;
+  --gradient-to: #4fa3ff;
+  --blob: rgb(0 63 136 / 0.04);
+  --scrollbar-track: #f1f5f9;
+  --scrollbar-thumb: #003f88;
+  --scrollbar-thumb-hover: #0056d2;
+  --selection-bg: #003f88;
+  --selection-fg: #ffffff;
+
+  /* Toast */
+  --toast-success-bg: #eef5ff;
+  --toast-success-fg: #003f88;
+  --toast-success-border: #003f88;
+  --toast-error-bg: #fef2f2;
+  --toast-error-fg: #991b1b;
+  --toast-error-border: #fecaca;
+  --toast-info-bg: #eef5ff;
+  --toast-info-fg: #003f88;
+  --toast-info-border: #4fa3ff;
+  --toast-loading-bg: #ffffff;
+  --toast-loading-fg: #0f172a;
+  --toast-loading-border: #e2e8f0;
+}
+
+/* ─── DARK MODE ──────────────────────────────────────────────────────────── */
+
+.dark {
+  --primary: #4fa3ff;
+  --primary-foreground: #0f172a;
+  --secondary: #0056d2;
+  --secondary-foreground: #ffffff;
+  --accent: #2563eb;
+  --accent-foreground: #ffffff;
+  --hover: #4fa3ff;
+
+  --background: #0f172a;
+  --foreground: #f8fafc;
+  --card: #1e293b;
+  --card-foreground: #f8fafc;
+  --popover: #1e293b;
+  --popover-foreground: #f8fafc;
+  --muted: #1e293b;
+  --muted-foreground: #94a3b8;
+  --destructive: #ef4444;
+  --destructive-foreground: #ffffff;
+  --border: #334155;
+  --input: #334155;
+  --ring: #4fa3ff;
+
+  --sidebar: #1e293b;
+  --sidebar-foreground: #f8fafc;
+  --sidebar-primary: #4fa3ff;
+  --sidebar-primary-foreground: #0f172a;
+  --sidebar-accent: #334155;
+  --sidebar-accent-foreground: #f8fafc;
+  --sidebar-border: #334155;
+  --sidebar-ring: #4fa3ff;
+
+  --glass-bg: rgb(15 23 42 / 0.7);
+  --glass-border: rgb(51 65 85 / 0.2);
+  --shadow-premium:
+    0 4px 24px -6px rgb(0 0 0 / 0.4), 0 1px 3px -1px rgb(0 0 0 / 0.2);
+  --gradient-from: #4fa3ff;
+  --gradient-to: #60a5fa;
+  --blob: rgb(79 163 255 / 0.06);
+  --scrollbar-track: #1e293b;
+  --scrollbar-thumb: #4fa3ff;
+  --scrollbar-thumb-hover: #2563eb;
+  --selection-bg: #4fa3ff;
+  --selection-fg: #0f172a;
+
+  --toast-success-bg: #1e293b;
+  --toast-success-fg: #4fa3ff;
+  --toast-success-border: #4fa3ff;
+  --toast-error-bg: #1e293b;
+  --toast-error-fg: #f87171;
+  --toast-error-border: #ef4444;
+  --toast-info-bg: #1e293b;
+  --toast-info-fg: #60a5fa;
+  --toast-info-border: #4fa3ff;
+  --toast-loading-bg: #1e293b;
+  --toast-loading-fg: #f8fafc;
+  --toast-loading-border: #334155;
+}
+
+/* ─── BASE ───────────────────────────────────────────────────────────────── */
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html {
+    @apply scroll-smooth;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+
+  ::selection {
+    background: var(--selection-bg);
+    color: var(--selection-fg);
+  }
+
+  *:focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+}
+
+/* ─── CUSTOM UTILITIES ───────────────────────────────────────────────────── */
+
+@utility glass {
+  background-color: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(24px);
+}
+
+@utility shadow-premium {
+  box-shadow: var(--shadow-premium);
+}
+
+@utility card-lift {
+  transition-property: all;
+  transition-duration: 500ms;
+  &:hover {
+    transform: translateY(-0.25rem);
+    box-shadow: var(--shadow-xl);
+  }
+}
+
+@utility gradient-text {
+  background: linear-gradient(135deg, var(--gradient-from) 0%, var(--gradient-to) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+@utility transition-premium {
+  transition-property: all;
+  transition-duration: 300ms;
+  transition-timing-function: ease-out;
+}
+
+@utility container-premium {
+  max-width: var(--container-7xl);
+  margin-inline: auto;
+  padding-inline: 1rem;
+  @media (min-width: 40rem) {
+    padding-inline: 1.5rem;
+  }
+  @media (min-width: 64rem) {
+    padding-inline: 2rem;
+  }
+}
+
+@utility section-spacing {
+  padding-block: 4rem;
+  @media (min-width: 40rem) {
+    padding-block: 5rem;
+  }
+  @media (min-width: 64rem) {
+    padding-block: 7rem;
+  }
+}
+
+@utility blob-its {
+  background: radial-gradient(circle at 30% 50%, var(--blob) 0%, transparent 70%);
+}
+
+@utility no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Delay animasi (nama dipertahankan agar kode lama tetap jalan) */
+@utility delay-100 { animation-delay: 100ms; }
+@utility delay-200 { animation-delay: 200ms; }
+@utility delay-300 { animation-delay: 300ms; }
+@utility delay-400 { animation-delay: 400ms; }
+@utility delay-500 { animation-delay: 500ms; }
+
+/* Matikan animasi untuk pengguna yang memilih reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ─── SCROLLBAR ──────────────────────────────────────────────────────────── */
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+  border-radius: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 8px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
+/* ─── SONNER TOAST (gaya ITS) ────────────────────────────────────────────── */
+
+[data-sonner-toast] {
+  border-radius: 12px !important;
+}
+
+[data-sonner-toast][data-type="success"] {
+  background: var(--toast-success-bg) !important;
+  color: var(--toast-success-fg) !important;
+  border: 1px solid var(--toast-success-border) !important;
+  box-shadow: 0 8px 32px rgb(0 63 136 / 0.12) !important;
+}
+
+[data-sonner-toast][data-type="error"] {
+  background: var(--toast-error-bg) !important;
+  color: var(--toast-error-fg) !important;
+  border: 1px solid var(--toast-error-border) !important;
+  box-shadow: 0 8px 32px rgb(239 68 68 / 0.12) !important;
+}
+
+[data-sonner-toast][data-type="info"] {
+  background: var(--toast-info-bg) !important;
+  color: var(--toast-info-fg) !important;
+  border: 1px solid var(--toast-info-border) !important;
+  box-shadow: 0 8px 32px rgb(0 63 136 / 0.08) !important;
+}
+
+[data-sonner-toast][data-type="loading"] {
+  background: var(--toast-loading-bg) !important;
+  color: var(--toast-loading-fg) !important;
+  border: 1px solid var(--toast-loading-border) !important;
+  box-shadow: 0 8px 32px rgb(0 0 0 / 0.06) !important;
+}

@@ -1,0 +1,84 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model Admin {
+  id         Int      @id @default(autoincrement())
+  name       String
+  email      String   @unique
+  password   String
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("admins")
+}
+
+model Vehicle {
+  id                  Int       @id @default(autoincrement())
+  nama_kendaraan      String
+  jenis_kendaraan     String
+  warna_kendaraan     String
+  nomor_polisi        String    @unique
+  bahan_bakar         String
+  kapasitas_penumpang Int
+  status_ketersediaan String    @default("tersedia") // tersedia | tidak tersedia
+  created_at          DateTime  @default(now())
+  updated_at          DateTime  @updatedAt
+  bookings            Booking[]
+
+  @@map("vehicles")
+}
+
+model Booking {
+  id              Int       @id @default(autoincrement())
+  vehicle_id      Int
+  nama            String
+  nrp             String
+  unit_kerja      String
+  no_hp           String?
+  keperluan       String
+  tujuan          String?
+  tanggal_pinjam  DateTime  @db.Date
+  tanggal_kembali DateTime  @db.Date
+  status          String    @default("menunggu") // menunggu | disetujui | ditolak
+  reviewed_at     DateTime?
+  approved_at     DateTime?
+  rejected_at     DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+  vehicle         Vehicle   @relation(fields: [vehicle_id], references: [id], onDelete: Cascade)
+
+  @@index([nrp])
+  @@index([status])
+  @@map("bookings")
+}
+
+model SopDocument {
+  id          Int      @id @default(autoincrement())
+  name        String
+  description String?  @db.Text
+  file_path   String
+  file_name   String
+  file_size   String?
+  file_type   String // pdf | docx
+  status      String   @default("AKTIF") // AKTIF | REVIEW | DIARSIPKAN
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  @@map("sop_documents")
+}
+
+model RevokedToken {
+  jti        String   @id
+  expires_at DateTime
+  created_at DateTime @default(now())
+
+  @@index([expires_at])
+  @@map("revoked_tokens")
+}
