@@ -49,7 +49,7 @@ const SIDEBAR_WIDTH = 280; // px, samakan dengan w-[280px] & lg:pl-[280px]
 
 const DASHBOARD_ITEM: NavItem = {
   name: "Dashboard",
-  link: "/",
+  link: "/beranda",
   adminLink: "/adminbma/dashboard",
   icon: IconLayoutDashboard,
 };
