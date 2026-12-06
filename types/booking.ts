@@ -39,6 +39,7 @@ export interface Booking {
   created_at: string;
   updated_at: string;
   vehicle?: VehicleSummary;
+  full_detail: boolean;
 }
 
 /** Response endpoint /detail (bentuk flat + timeline) */

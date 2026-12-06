@@ -370,7 +370,7 @@ export function SidebarLayouts({ children }: { children?: React.ReactNode }) {
   const openMobile = useCallback(() => setOpenedAt(pathname), [pathname]);
   const closeMobile = useCallback(() => setOpenedAt(null), []);
 
-  const dashboardHref = !loading && admin ? "/adminbma/dashboard" : "/";
+  const dashboardHref = !loading && admin ? "/adminbma/dashboard" : "/beranda";
 
   const handleLogout = useCallback(() => {
     closeMobile();

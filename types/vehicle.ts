@@ -1,4 +1,8 @@
-export type VehicleStatus = "tersedia" | "sedang digunakan";
+// Nilai kolom status_ketersediaan di database (status permanen)
+export type VehicleStatus = "tersedia" | "tidak tersedia";
+
+// Status nyata hari ini, dihitung server dari booking yang disetujui
+export type VehicleLiveStatus = "available" | "borrowed" | "maintenance";
 
 export type VehicleStatusFilter = VehicleStatus | "Semua";
 
@@ -13,7 +17,7 @@ export interface Vehicle {
   status_ketersediaan: VehicleStatus;
   created_at: string;
   updated_at: string;
-  live_status?: VehicleStatus;
+  live_status?: VehicleLiveStatus;
   kembali_pada?: string | null;
 }
 

@@ -1,7 +1,6 @@
 import api from "@/lib/axios";
 import type { Booking, BookingPayload } from "@/types/booking";
 import type { Vehicle } from "@/types/vehicle";
-import type { AxiosError } from "axios";
 import axios from "axios";
 
 /* ===============================
@@ -27,6 +26,7 @@ interface CalendarEvent {
 interface ErrorResponse {
   message?: string;
   success?: boolean;
+  errors?: Record<string, string[]>;
 }
 
 interface GetAllBookingsParams {
@@ -56,8 +56,7 @@ interface BookingScheduleParams {
 }
 
 /**
- * Shape khusus dari BE show($id)
- * Berbeda dari model Booking biasa — BE return data yang sudah di-format
+ * Shape khusus dari endpoint detail booking (sudah diformat server)
  */
 export interface BookingDetail {
   id: number;
@@ -67,11 +66,45 @@ export interface BookingDetail {
   status: string;
   timeline: {
     diajukan: string;
-    ditinjau: string;
+    ditinjau?: string | null;
     disetujui: string | null;
     ditolak: string | null;
   };
   download_url: string | null;
+}
+
+/* ===============================
+   ERROR HELPER
+================================ */
+
+/**
+ * Error dengan status HTTP dan error per field, supaya UI bisa membedakan
+ * konflik (409), validasi (422), dan rate limit (429).
+ */
+export class ApiError extends Error {
+  status?: number;
+  errors?: Record<string, string[]>;
+
+  constructor(message: string, status?: number, errors?: Record<string, string[]>) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.errors = errors;
+  }
+}
+
+/** Ubah error apa pun (Axios / Error / lainnya) menjadi ApiError. */
+function toApiError(err: unknown, fallback: string): ApiError {
+  if (err instanceof ApiError) return err;
+  if (axios.isAxiosError<ErrorResponse>(err)) {
+    return new ApiError(
+      err.response?.data?.message || fallback,
+      err.response?.status,
+      err.response?.data?.errors,
+    );
+  }
+  if (err instanceof Error) return new ApiError(err.message || fallback);
+  return new ApiError(fallback);
 }
 
 /* ===============================
@@ -80,60 +113,45 @@ export interface BookingDetail {
 
 /**
  * POST /v1/booking
- * Submit form peminjaman kendaraan
- * Catatan: BE return 409 jika kendaraan sudah dibooking pada tanggal tersebut
+ * Submit form peminjaman kendaraan.
+ * 409 = kendaraan sudah dibooking, 422 = validasi, 429 = terlalu banyak permintaan.
  */
-export const submitBooking = async (
-  payload: BookingPayload,
-): Promise<Booking> => {
+export const submitBooking = async (payload: BookingPayload): Promise<Booking> => {
   try {
     const res = await api.post<ApiResponse<Booking>>("/v1/booking", payload);
 
     if (!res.data.success) {
-      throw new Error(res.data.message || "Gagal mengajukan peminjaman");
+      throw new ApiError(res.data.message || "Gagal mengajukan peminjaman");
     }
 
     return res.data.data;
   } catch (err: unknown) {
-    if (axios.isAxiosError(err)) {
-      const axiosError = err as AxiosError<ErrorResponse>;
-      throw new Error(
-        axiosError.response?.data?.message || "Gagal mengajukan peminjaman",
-      );
-    }
-    throw err;
+    throw toApiError(err, "Gagal mengajukan peminjaman");
   }
 };
 
 /**
  * GET /v1/booking/check/:nrp
- * Cek status booking berdasarkan NRP
- * Catatan: BE return 404 jika tidak ada booking untuk NRP tersebut — dienggap array kosong
+ * Cek status booking berdasarkan NRP.
+ * 404 dianggap tidak ada data (array kosong).
  */
 export const checkBookingByNRP = async (nrp: string): Promise<Booking[]> => {
   try {
     const res = await api.get<ApiResponse<Booking[]>>(
-      `/v1/booking/check/${nrp}`,
+      `/v1/booking/check/${encodeURIComponent(nrp)}`,
     );
     return res.data.data ?? [];
   } catch (err: unknown) {
-    if (axios.isAxiosError(err)) {
-      const axiosError = err as AxiosError<ErrorResponse>;
-      if (axiosError.response?.status === 404) {
-        return [];
-      }
-      throw new Error(
-        axiosError.response?.data?.message || "Terjadi kesalahan pada server",
-      );
-    }
-    throw new Error("Unexpected error");
+    const apiErr = toApiError(err, "Terjadi kesalahan pada server");
+    if (apiErr.status === 404) return [];
+    throw apiErr;
   }
 };
 
 /**
  * GET /v1/booking/available-vehicles?tanggal_pinjam=&tanggal_kembali=
- * Ambil kendaraan yang tersedia pada rentang tanggal tertentu
- * Catatan: kedua params wajib diisi, BE akan return 422 jika tidak ada
+ * Kendaraan yang tersedia (tidak dalam perawatan dan tidak bentrok dengan
+ * booking disetujui) pada rentang tanggal tertentu.
  */
 export const getAvailableVehicles = async (
   params: AvailableVehiclesParams,
@@ -145,79 +163,80 @@ export const getAvailableVehicles = async (
     );
 
     if (!res.data.success) {
-      throw new Error(res.data.message || "Gagal memuat kendaraan");
+      throw new ApiError(res.data.message || "Gagal memuat kendaraan");
     }
 
-    return res.data.data;
+    return res.data.data ?? [];
   } catch (err: unknown) {
-    if (axios.isAxiosError(err)) {
-      const axiosError = err as AxiosError<ErrorResponse>;
-      throw new Error(
-        axiosError.response?.data?.message || "Gagal memuat kendaraan",
-      );
-    }
-    throw err;
+    throw toApiError(err, "Gagal memuat kendaraan");
   }
 };
 
 /**
  * GET /v1/booking/approved-list
- * Ambil semua booking berstatus 'disetujui' (untuk kalender publik)
+ * Semua booking berstatus 'disetujui' (kalender publik).
  */
 export const getApprovedBookings = async (): Promise<Booking[]> => {
-  const res = await api.get<ApiResponse<Booking[]>>(
-    "/v1/booking/approved-list",
-  );
+  try {
+    const res = await api.get<ApiResponse<Booking[]>>("/v1/booking/approved-list");
 
-  if (!res.data.success) {
-    throw new Error(res.data.message || "Gagal memuat data booking");
+    if (!res.data.success) {
+      throw new ApiError(res.data.message || "Gagal memuat data booking");
+    }
+
+    return res.data.data ?? [];
+  } catch (err: unknown) {
+    throw toApiError(err, "Gagal memuat data booking");
   }
-
-  return res.data.data;
 };
 
 /**
  * GET /v1/booking/schedule/range?start_date=&end_date=&vehicle_id=
- * Ambil jadwal booking berstatus 'disetujui' berdasarkan rentang tanggal
- * vehicle_id bersifat opsional
+ * Jadwal booking pada rentang tanggal.
+ * Publik: hanya 'disetujui', data disamarkan.
+ * Admin (token terkirim): semua status, data lengkap (full_detail = true).
  */
 export const getBookingSchedule = async (
   params: BookingScheduleParams,
 ): Promise<Booking[]> => {
-  const res = await api.get<ApiResponse<Booking[]>>(
-    "/v1/booking/schedule/range",
-    { params },
-  );
+  try {
+    const res = await api.get<ApiResponse<Booking[]>>("/v1/booking/schedule/range", {
+      params,
+    });
 
-  if (!res.data.success) {
-    throw new Error(res.data.message || "Gagal memuat jadwal");
+    if (!res.data.success) {
+      throw new ApiError(res.data.message || "Gagal memuat jadwal");
+    }
+
+    return res.data.data ?? [];
+  } catch (err: unknown) {
+    throw toApiError(err, "Gagal memuat jadwal");
   }
-
-  return res.data.data;
 };
 
 /**
  * GET /v1/booking/schedule/vehicle/:vehicleId
- * Ambil jadwal booking berdasarkan kendaraan (status 'disetujui' & 'menunggu')
+ * Jadwal booking berdasarkan kendaraan.
  */
-export const getBookingByVehicle = async (
-  vehicleId: number,
-): Promise<Booking[]> => {
-  const res = await api.get<ApiResponse<Booking[]>>(
-    `/v1/booking/schedule/vehicle/${vehicleId}`,
-  );
+export const getBookingByVehicle = async (vehicleId: number): Promise<Booking[]> => {
+  try {
+    const res = await api.get<ApiResponse<Booking[]>>(
+      `/v1/booking/schedule/vehicle/${vehicleId}`,
+    );
 
-  if (!res.data.success) {
-    throw new Error(res.data.message || "Gagal memuat jadwal kendaraan");
+    if (!res.data.success) {
+      throw new ApiError(res.data.message || "Gagal memuat jadwal kendaraan");
+    }
+
+    return res.data.data ?? [];
+  } catch (err: unknown) {
+    throw toApiError(err, "Gagal memuat jadwal kendaraan");
   }
-
-  return res.data.data;
 };
 
 /**
  * GET /v1/calendar
- * Ambil semua event untuk kalender (format FullCalendar)
- * Catatan: BE langsung return array — tidak pakai ApiResponse wrapper
+ * Semua event kalender (format FullCalendar). Server langsung mengirim array.
  */
 export const getCalendarEvents = async (): Promise<CalendarEvent[]> => {
   const res = await api.get<CalendarEvent[]>("/v1/calendar");
@@ -230,82 +249,75 @@ export const getCalendarEvents = async (): Promise<CalendarEvent[]> => {
 
 /**
  * GET /v1/booking
- * Ambil semua booking (bisa filter by status & search nama/nrp/unit_kerja)
+ * Semua booking (filter status dan pencarian nama/nrp/unit_kerja).
+ * Publik hanya menerima 'disetujui' dan 'menunggu' dengan data disamarkan.
  */
 export const getAllBookings = async (
   params?: GetAllBookingsParams,
 ): Promise<GetAllBookingsResponse> => {
-  const res = await api.get<ApiResponse<Booking[]>>(
-    "/v1/booking",
-    { params },
-  );
+  try {
+    const res = await api.get<ApiResponse<Booking[]>>("/v1/booking", { params });
 
-  if (!res.data.success) {
-    throw new Error(res.data.message || "Gagal memuat data booking");
+    if (!res.data.success) {
+      throw new ApiError(res.data.message || "Gagal memuat data booking");
+    }
+
+    return {
+      data: res.data.data ?? [],
+      total: res.data.total ?? 0,
+    };
+  } catch (err: unknown) {
+    throw toApiError(err, "Gagal memuat data booking");
   }
-
-  return {
-    data: res.data.data,
-    total: res.data.total ?? 0,
-  };
 };
 
 /**
  * GET /v1/booking/pending
- * Ambil booking dengan status 'menunggu'
+ * Booking berstatus 'menunggu'.
  */
 export const getPendingBookings = async (): Promise<Booking[]> => {
-  const res = await api.get<ApiResponse<Booking[]>>(
-    "/v1/booking/pending",
-  );
+  try {
+    const res = await api.get<ApiResponse<Booking[]>>("/v1/booking/pending");
 
-  if (!res.data.success) {
-    throw new Error(res.data.message || "Gagal memuat pending bookings");
+    if (!res.data.success) {
+      throw new ApiError(res.data.message || "Gagal memuat pending bookings");
+    }
+
+    return res.data.data ?? [];
+  } catch (err: unknown) {
+    throw toApiError(err, "Gagal memuat pending bookings");
   }
-
-  return res.data.data;
 };
 
 /**
- * GET /v1/booking/:id
- * Ambil detail booking berdasarkan ID
- * Catatan: BE return shape khusus (BookingDetail), bukan raw Booking model
- * Fields: id, nama_kendaraan, nomor_polisi, peminjam, status, timeline, download_url
+ * GET /v1/booking/detail/:id
+ * Detail booking (shape khusus BookingDetail, bukan model Booking mentah).
  */
 export const getBookingDetail = async (id: number): Promise<BookingDetail> => {
   try {
-    const res = await api.get<ApiResponse<BookingDetail>>(
-      `/v1/booking/detail/${id}`,
-    );
+    const res = await api.get<ApiResponse<BookingDetail>>(`/v1/booking/detail/${id}`);
 
     if (!res.data.success) {
-      throw new Error(res.data.message || "Data tidak ditemukan");
+      throw new ApiError(res.data.message || "Data tidak ditemukan");
     }
 
     return res.data.data;
   } catch (err: unknown) {
-    if (axios.isAxiosError(err)) {
-      throw new Error(err.response?.data?.message || "Data tidak ditemukan");
-    }
-    throw err;
+    throw toApiError(err, "Data tidak ditemukan");
   }
 };
 
 /**
  * PATCH /v1/booking/:id/approve
- * Setujui booking — BE update status ke 'disetujui', set approved_at, dan generate PDF
- * Catatan: response data tidak include relasi vehicle (BE tidak load() setelah update)
+ * Setujui booking. 409 jika kendaraan sudah disetujui untuk pengajuan lain
+ * pada tanggal yang sama.
  */
-export const approveBooking = async (
-  id: number,
-): Promise<ApproveBookingResponse> => {
+export const approveBooking = async (id: number): Promise<ApproveBookingResponse> => {
   try {
-    const res = await api.patch<ApiResponse<Booking>>(
-      `/v1/booking/${id}/approve`,
-    );
+    const res = await api.patch<ApiResponse<Booking>>(`/v1/booking/${id}/approve`);
 
     if (!res.data.success) {
-      throw new Error(res.data.message || "Gagal menyetujui peminjaman");
+      throw new ApiError(res.data.message || "Gagal menyetujui peminjaman");
     }
 
     return {
@@ -313,77 +325,55 @@ export const approveBooking = async (
       downloadUrl: res.data.download_url ?? null,
     };
   } catch (err: unknown) {
-    if (axios.isAxiosError(err)) {
-      const axiosError = err as AxiosError<ErrorResponse>;
-      throw new Error(
-        axiosError.response?.data?.message || "Gagal menyetujui peminjaman",
-      );
-    }
-    throw err;
+    throw toApiError(err, "Gagal menyetujui peminjaman");
   }
 };
 
 /**
  * PATCH /v1/booking/:id/reject
- * Tolak booking — BE update status ke 'ditolak'
- * Catatan: response data include relasi vehicle (BE memanggil load('vehicle'))
+ * Tolak booking.
  */
 export const rejectBooking = async (id: number): Promise<Booking> => {
   try {
-    const res = await api.patch<ApiResponse<Booking>>(
-      `/v1/booking/${id}/reject`,
-    );
+    const res = await api.patch<ApiResponse<Booking>>(`/v1/booking/${id}/reject`);
 
     if (!res.data.success) {
-      throw new Error(res.data.message || "Gagal menolak peminjaman");
+      throw new ApiError(res.data.message || "Gagal menolak peminjaman");
     }
 
     return res.data.data;
   } catch (err: unknown) {
-    if (axios.isAxiosError(err)) {
-      const axiosError = err as AxiosError<ErrorResponse>;
-      throw new Error(
-        axiosError.response?.data?.message || "Gagal menolak peminjaman",
-      );
-    }
-    throw err;
+    throw toApiError(err, "Gagal menolak peminjaman");
   }
 };
 
 /* ===============================
    DOWNLOAD E-SURAT
    GET /v1/booking/:id/download/:nrp
-   Catatan: Endpoint ini belum aktif di BE sampai generateBookingPdf() selesai diimplementasi
+   Hanya untuk booking berstatus 'disetujui' dengan NRP yang cocok.
 ================================ */
 
-/**
- * Buka PDF e-surat di tab baru browser
- */
-export const downloadESurat = (id: number, nrp: string): void => {
+function eSuratUrl(id: number, nrp: string): string {
   const baseURL = api.defaults.baseURL || "";
-  const url = `${baseURL}/v1/booking/${id}/download/${nrp}`;
-  window.open(url, "_blank");
+  return `${baseURL}/v1/booking/${id}/download/${encodeURIComponent(nrp)}`;
+}
+
+/** Buka PDF e-surat di tab baru browser. */
+export const downloadESurat = (id: number, nrp: string): void => {
+  window.open(eSuratUrl(id, nrp), "_blank", "noopener,noreferrer");
 };
 
-/**
- * Download e-surat otomatis (trigger save dialog browser)
- */
+/** Download e-surat otomatis (memicu dialog simpan browser). */
 export const downloadESuratAuto = async (
   id: number,
   nrp: string,
   fileName?: string,
 ): Promise<void> => {
-  const baseURL = api.defaults.baseURL || "";
-  const url = `${baseURL}/v1/booking/${id}/download/${nrp}`;
-  const token = (api.defaults.headers.common["Authorization"] as string) || "";
+  const headers: Record<string, string> = { Accept: "application/pdf" };
+  const token = api.defaults.headers.common["Authorization"];
+  if (typeof token === "string" && token) headers.Authorization = token;
 
-  const response = await fetch(url, {
-    method: "GET",
-    headers: {
-      Accept: "application/pdf",
-      Authorization: token,
-    },
-  });
+  const response = await fetch(eSuratUrl(id, nrp), { method: "GET", headers });
 
   if (!response.ok) {
     let errorMessage = `Gagal download: HTTP ${response.status}`;
@@ -395,12 +385,11 @@ export const downloadESuratAuto = async (
       if (response.status === 404) {
         errorMessage = "Data booking tidak ditemukan";
       } else if (response.status === 403) {
-        errorMessage =
-          "E-Surat hanya tersedia untuk booking yang sudah disetujui";
+        errorMessage = "E-Surat hanya tersedia untuk booking yang sudah disetujui";
       }
     }
 
-    throw new Error(errorMessage);
+    throw new ApiError(errorMessage, response.status);
   }
 
   const blob = await response.blob();
@@ -414,10 +403,5 @@ export const downloadESuratAuto = async (
   window.URL.revokeObjectURL(blobUrl);
 };
 
-/**
- * Dapatkan URL download e-surat (untuk ditampilkan sebagai link/button)
- */
-export const getESuratUrl = (id: number, nrp: string): string => {
-  const baseURL = api.defaults.baseURL || "";
-  return `${baseURL}/v1/booking/${id}/download/${nrp}`;
-};
+/** URL download e-surat (untuk link atau tombol). */
+export const getESuratUrl = (id: number, nrp: string): string => eSuratUrl(id, nrp);

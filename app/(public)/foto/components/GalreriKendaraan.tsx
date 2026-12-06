@@ -74,11 +74,6 @@ const resolveImages = (plate: string): string[] =>
 
 /* MAPPER DATA API -> TAMPILAN */
 
-// Status dari API (VehicleStatus) -> status di tampilan (StatusType).
-const STATUS_FROM_API: Record<VehicleStatus, StatusType> = {
-  tersedia: "available",
-  "sedang digunakan": "borrowed",
-};
 
 function jenisToFilter(jenis: string): FilterType {
   const j = jenis.toLowerCase();
@@ -88,9 +83,9 @@ function jenisToFilter(jenis: string): FilterType {
 }
 
 function toKendaraan(v: Vehicle): Kendaraan {
-  // live_status (real-time) diutamakan, lalu status_ketersediaan.
-  const apiStatus: VehicleStatus = v.live_status ?? v.status_ketersediaan;
-  const status: StatusType = STATUS_FROM_API[apiStatus] ?? "available";
+  const status: StatusType =
+    v.live_status ??
+    (v.status_ketersediaan === "tersedia" ? "available" : "maintenance");
   const filter = jenisToFilter(v.jenis_kendaraan);
 
   return {

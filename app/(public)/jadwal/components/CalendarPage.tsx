@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -8,7 +7,6 @@ import {
   endOfMonth,
   endOfWeek,
   format,
-  isSameDay,
   isSameMonth,
   isWithinInterval,
   parseISO,
@@ -101,6 +99,13 @@ function getBookingStatus(status: BookingStatus) {
   return STATUS_CONFIG[status] ?? STATUS_CONFIG.menunggu;
 }
 
+// NRP / NIP / NPP dari API publik sudah tersamar (mis. 1990******78).
+// Jika kosong, tampilkan tanda strip, bukan teks kosong atau "undefined".
+function formatNrp(nrp: string | number | null | undefined): string {
+  const value = String(nrp ?? "").trim();
+  return value || "-";
+}
+
 function StatusBadge({ status }: { status: BookingStatus }) {
   const config = getBookingStatus(status);
 
@@ -187,9 +192,6 @@ function BookingDetailCard({
           <h3 className="mt-1 truncate text-base font-bold text-slate-900">
             {booking.nama}
           </h3>
-          <p className="mt-1 text-xs text-slate-500">
-            NRP: {booking.nrp}
-          </p>
         </div>
 
         <button
@@ -208,6 +210,15 @@ function BookingDetailCard({
           <span className="text-xs text-slate-500">
             ID Booking #{booking.id}
           </span>
+        </div>
+
+        <div className="rounded-xl bg-slate-50 p-3">
+          <p className="text-xs font-medium text-slate-500">
+            NRP / NIP / NPP
+          </p>
+          <p className="mt-1 font-mono text-sm font-semibold tracking-wide text-slate-900">
+            {formatNrp(booking.nrp)}
+          </p>
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2">
@@ -406,7 +417,7 @@ export default function CalendarPage() {
 
       const searchableText = [
         booking.nama,
-        booking.nrp,
+        String(booking.nrp ?? ""),
         booking.unit_kerja,
         booking.keperluan,
         booking.tujuan ?? "",
@@ -921,7 +932,8 @@ export default function CalendarPage() {
                     <div className="space-y-4">
                       <div className="flex items-center justify-between">
                         <p className="text-sm font-bold text-slate-800">
-                          Minggu {format(
+                          Minggu{" "}
+                          {format(
                             startOfWeek(parseISO(selectedDate), {
                               weekStartsOn: 0,
                             }),

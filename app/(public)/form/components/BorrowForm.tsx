@@ -46,6 +46,7 @@ const NRP_REGEX = /^\d{8,18}$/;
 const NAMA_REGEX = /^[a-zA-Z\s.,'’\-]+$/;
 const HONEYPOT_FIELD = "website";
 const TOAST_DURATION = 5000;
+const DAY_MS = 86_400_000;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // UNIT KERJA DATA
@@ -98,7 +99,7 @@ const SHAPES = [
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SECURITY HELPERS
+// SECURITY & VALIDATION HELPERS
 // ─────────────────────────────────────────────────────────────────────────────
 
 function sanitize(value: string): string {
@@ -161,21 +162,23 @@ function formatCountdown(ms: number): string {
   return mins > 0 ? `${mins} menit ${secs} detik` : `${secs} detik`;
 }
 
-function validateDates(pinjam: string, kembali: string): string | null {
-  if (!pinjam || !kembali) return null;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const dPinjam = new Date(pinjam);
-  const dKembali = new Date(kembali);
+// "YYYY-MM-DD" -> ms (UTC), null jika tidak valid. Dipakai untuk selisih hari tanpa efek zona waktu.
+function dateToUtcMs(value: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const ms = Date.parse(`${value}T00:00:00Z`);
+  return Number.isNaN(ms) ? null : ms;
+}
 
-  if (isNaN(dPinjam.getTime()) || isNaN(dKembali.getTime())) {
-    return "Format tanggal tidak valid.";
-  }
-  if (dPinjam < today) return "Tanggal pinjam tidak boleh di masa lalu.";
-  if (dKembali < dPinjam) return "Tanggal kembali tidak boleh sebelum tanggal pinjam.";
-  if ((dKembali.getTime() - dPinjam.getTime()) / 86_400_000 > 30) {
-    return "Maksimal durasi peminjaman adalah 30 hari.";
-  }
+// Semua tanggal dibandingkan sebagai teks YYYY-MM-DD (urutan teks = urutan tanggal)
+function validateDates(pinjam: string, kembali: string, today: string): string | null {
+  if (!pinjam || !kembali) return null;
+  const a = dateToUtcMs(pinjam);
+  const b = dateToUtcMs(kembali);
+
+  if (a === null || b === null) return "Format tanggal tidak valid.";
+  if (pinjam < today) return "Tanggal pinjam tidak boleh di masa lalu.";
+  if (kembali < pinjam) return "Tanggal kembali tidak boleh sebelum tanggal pinjam.";
+  if ((b - a) / DAY_MS > 30) return "Maksimal durasi peminjaman adalah 30 hari.";
   return null;
 }
 
@@ -220,6 +223,30 @@ interface FetchedVehicles {
 type FormFieldName = keyof BorrowFormData;
 type FieldErrors = Partial<Record<FormFieldName, string>>;
 type FieldChange = ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>;
+
+interface ParsedApiError {
+  status?: number;
+  message?: string;
+  fieldErrors?: Record<string, string[]>;
+}
+
+// Membaca error dari AxiosError maupun Error biasa (service membungkus error Axios)
+function parseApiError(err: unknown): ParsedApiError {
+  if (isAxiosError(err)) {
+    const data = err.response?.data as
+      | { message?: string; errors?: Record<string, string[]> }
+      | undefined;
+    return { status: err.response?.status, message: data?.message, fieldErrors: data?.errors };
+  }
+  if (err instanceof Error) {
+    const extra = err as Error & { status?: number; errors?: Record<string, string[]> };
+    let status = extra.status;
+    // Cadangan: service lama hanya meneruskan pesan teks
+    if (!status && /dibooking|sudah dipesan|tidak tersedia/i.test(err.message)) status = 409;
+    return { status, message: err.message, fieldErrors: extra.errors };
+  }
+  return {};
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SHARED STYLES (memakai token tema agar sama dengan dashboard & mode gelap)
@@ -573,7 +600,10 @@ function StatCard({
   icon: ElementType;
 }) {
   return (
-    <div className="flex min-w-0 flex-col items-start gap-2 rounded-xl border bg-card p-3 sm:flex-row sm:items-center sm:gap-3 sm:p-4" title={description}>
+    <div
+      className="flex min-w-0 flex-col items-start gap-2 rounded-xl border bg-card p-3 sm:flex-row sm:items-center sm:gap-3 sm:p-4"
+      title={description}
+    >
       <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
         <Icon className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
       </div>
@@ -608,6 +638,8 @@ export default function BorrowForm() {
   const [formData, setFormData] = useState<BorrowFormData>(EMPTY_FORM);
   const [submitSuccess, setSubmitSuccess] = useState(false);
   const [fetched, setFetched] = useState<FetchedVehicles | null>(null);
+  // Naik setiap kali daftar kendaraan harus diambil ulang (setelah konflik / submit)
+  const [refreshTick, setRefreshTick] = useState(0);
 
   const toastCounter = useRef(0);
   const toastTimers = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
@@ -661,7 +693,10 @@ export default function BorrowForm() {
     setErrors((prev) => {
       const next = { ...prev };
       delete next[name as FormFieldName];
-      if (isDate) delete next.vehicle_id;
+      if (isDate) {
+        delete next.vehicle_id;
+        delete next.tanggal_kembali;
+      }
       return next;
     });
     setSubmitSuccess(false);
@@ -672,11 +707,14 @@ export default function BorrowForm() {
   const debouncedKembali = useDebounce(formData.tanggal_kembali, 400);
 
   const hasRange = !!(formData.tanggal_pinjam && formData.tanggal_kembali);
-  const datesError = hasRange ? validateDates(formData.tanggal_pinjam, formData.tanggal_kembali) : null;
+  const datesError = hasRange
+    ? validateDates(formData.tanggal_pinjam, formData.tanggal_kembali, todayStr)
+    : null;
   const rangeReady = hasRange && !datesError;
   const settled =
     formData.tanggal_pinjam === debouncedPinjam && formData.tanggal_kembali === debouncedKembali;
-  const rangeKey = rangeReady && settled ? `${debouncedPinjam}|${debouncedKembali}` : null;
+  const rangeKey =
+    rangeReady && settled ? `${debouncedPinjam}|${debouncedKembali}|${refreshTick}` : null;
 
   useEffect(() => {
     if (!rangeKey) return;
@@ -702,6 +740,9 @@ export default function BorrowForm() {
   const vehicleFieldError =
     errors.vehicle_id ?? (fetchedForRange?.failed ? "Gagal memuat kendaraan tersedia." : undefined);
 
+  // Error tanggal langsung tampil, tanpa menunggu tombol kirim
+  const kembaliError = errors.tanggal_kembali ?? datesError ?? undefined;
+
   const validate = useCallback((): FieldErrors => {
     const e: FieldErrors = {};
 
@@ -710,8 +751,8 @@ export default function BorrowForm() {
       e.nama = "Nama hanya boleh huruf, spasi, titik, koma, dan tanda hubung.";
     }
 
-    if (!formData.nrp) e.nrp = "NRP / NIP wajib diisi.";
-    else if (!NRP_REGEX.test(formData.nrp)) e.nrp = "NRP / NIP harus 8–18 digit angka.";
+    if (!formData.nrp) e.nrp = "NRP / NIP / NPP wajib diisi.";
+    else if (!NRP_REGEX.test(formData.nrp)) e.nrp = "NRP / NIP / NPP harus 8–18 digit angka.";
 
     if (!formData.unit_kerja) e.unit_kerja = "Unit kerja wajib dipilih.";
 
@@ -719,7 +760,7 @@ export default function BorrowForm() {
     if (!formData.tanggal_kembali) e.tanggal_kembali = "Tanggal kembali wajib diisi.";
 
     if (formData.tanggal_pinjam && formData.tanggal_kembali) {
-      const dateError = validateDates(formData.tanggal_pinjam, formData.tanggal_kembali);
+      const dateError = validateDates(formData.tanggal_pinjam, formData.tanggal_kembali, todayStr);
       if (dateError) e.tanggal_kembali = dateError;
     }
 
@@ -731,7 +772,7 @@ export default function BorrowForm() {
     else if (formData.keperluan.trim().length < 10) e.keperluan = "Keperluan minimal 10 karakter.";
 
     return e;
-  }, [formData]);
+  }, [formData, todayStr]);
 
   const handleSubmit = useCallback(
     async (event?: FormEvent<HTMLFormElement>) => {
@@ -746,15 +787,16 @@ export default function BorrowForm() {
         return;
       }
 
-      const { allowed, remainingMs } = checkRateLimit();
-      if (!allowed) {
-        addToast("ratelimit", `Terlalu banyak percobaan. Coba lagi dalam ${formatCountdown(remainingMs)}.`);
-        return;
-      }
-
+      // Validasi dulu: input yang belum valid tidak menghabiskan jatah percobaan
       const newErrors = validate();
       if (Object.keys(newErrors).length > 0) {
         setErrors(newErrors);
+        return;
+      }
+
+      const { allowed, remainingMs } = checkRateLimit();
+      if (!allowed) {
+        addToast("ratelimit", `Terlalu banyak percobaan. Coba lagi dalam ${formatCountdown(remainingMs)}.`);
         return;
       }
 
@@ -778,32 +820,30 @@ export default function BorrowForm() {
         addToast("success", "Permohonan peminjaman berhasil diajukan.");
         setFormData(EMPTY_FORM);
         setErrors({});
+        setRefreshTick((t) => t + 1);
       } catch (err: unknown) {
-        if (isAxiosError(err)) {
-          const status = err.response?.status;
-          const data = err.response?.data as Record<string, unknown> | undefined;
+        const { status, message, fieldErrors: raw } = parseApiError(err);
 
-          if (status === 409) {
-            addToast("conflict", (data?.message as string) ?? "Kendaraan sudah dipesan pada rentang tanggal tersebut.");
-          } else if (status === 422) {
-            const fieldErrorsRaw = data?.errors as Record<string, string[]> | undefined;
-            if (fieldErrorsRaw && typeof fieldErrorsRaw === "object") {
-              const fieldErrors: FieldErrors = {};
-              Object.entries(fieldErrorsRaw).forEach(([field, messages]) => {
-                if (messages?.[0]) fieldErrors[field as FormFieldName] = messages[0];
-              });
-              setErrors(fieldErrors);
-              addToast("error", "Periksa kembali data yang diisi.");
-            } else {
-              addToast("error", (data?.message as string) ?? "Data tidak valid.");
-            }
-          } else if (status === 429) {
-            addToast("ratelimit", (data?.message as string) ?? "Terlalu banyak permintaan. Coba lagi nanti.");
+        if (status === 409) {
+          addToast("conflict", message ?? "Kendaraan sudah dipesan pada rentang tanggal tersebut.");
+          // Daftar kendaraan sudah usang: ambil ulang dan minta pilih lagi
+          setFormData((prev) => ({ ...prev, vehicle_id: "" }));
+          setRefreshTick((t) => t + 1);
+        } else if (status === 422) {
+          if (raw && typeof raw === "object") {
+            const fieldErrors: FieldErrors = {};
+            Object.entries(raw).forEach(([field, messages]) => {
+              if (messages?.[0]) fieldErrors[field as FormFieldName] = messages[0];
+            });
+            setErrors(fieldErrors);
+            addToast("error", "Periksa kembali data yang diisi.");
           } else {
-            addToast("error", (data?.message as string) ?? "Gagal mengajukan peminjaman.");
+            addToast("error", message ?? "Data tidak valid.");
           }
+        } else if (status === 429) {
+          addToast("ratelimit", message ?? "Terlalu banyak permintaan. Coba lagi nanti.");
         } else {
-          addToast("error", "Terjadi kesalahan. Silakan coba lagi.");
+          addToast("error", message ?? "Gagal mengajukan peminjaman. Silakan coba lagi.");
         }
       } finally {
         setLoading(false);
@@ -852,12 +892,12 @@ export default function BorrowForm() {
   ];
   const doneCount = steps.filter((st) => st.done).length;
 
-  const durationDays = rangeReady
-    ? Math.round(
-        (new Date(formData.tanggal_kembali).getTime() - new Date(formData.tanggal_pinjam).getTime()) /
-          86_400_000
-      ) + 1
-    : null;
+  const durationDays = (() => {
+    if (!rangeReady) return null;
+    const a = dateToUtcMs(formData.tanggal_pinjam);
+    const b = dateToUtcMs(formData.tanggal_kembali);
+    return a !== null && b !== null ? Math.round((b - a) / DAY_MS) + 1 : null;
+  })();
 
   return (
     <>
@@ -922,7 +962,7 @@ export default function BorrowForm() {
           />
         </section>
 
-        {/* MAIN CONTENT: sidebar langkah hanya berdampingan di layar xl, karena sidebar aplikasi sudah memakan ~280px */}
+        {/* MAIN CONTENT */}
         <div className="flex flex-col gap-6 xl:flex-row xl:items-start">
           {/* LANGKAH PENGISIAN */}
           <aside className="shrink-0 xl:w-64">
@@ -1004,7 +1044,7 @@ export default function BorrowForm() {
                       </IconInput>
                     </Field>
 
-                    <Field label="NRP / NIP" htmlFor="nrp" error={errors.nrp}>
+                    <Field label="NRP / NIP / NPP" htmlFor="nrp" error={errors.nrp}>
                       <IconInput icon={<Hash className="h-4 w-4" aria-hidden="true" />}>
                         <input
                           id="nrp"
@@ -1069,7 +1109,7 @@ export default function BorrowForm() {
                       />
                     </Field>
 
-                    <Field label="Tanggal kembali" htmlFor="tanggal_kembali" error={errors.tanggal_kembali}>
+                    <Field label="Tanggal kembali" htmlFor="tanggal_kembali" error={kembaliError}>
                       <input
                         id="tanggal_kembali"
                         type="date"
@@ -1078,7 +1118,7 @@ export default function BorrowForm() {
                         onChange={handleChange}
                         disabled={busy}
                         min={formData.tanggal_pinjam || todayStr}
-                        className={`${fieldClass(!!errors.tanggal_kembali)} px-4 py-3`}
+                        className={`${fieldClass(!!kembaliError)} px-4 py-3`}
                       />
                     </Field>
 
@@ -1202,7 +1242,7 @@ export default function BorrowForm() {
                     <button
                       type="submit"
                       disabled={busy}
-                      className="inline-flex items-center justify-center gap-3 rounded-2xl bg-primary px-5 py-4 sm:px-10 text-sm font-bold text-primary-foreground transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-70"
+                      className="inline-flex items-center justify-center gap-3 rounded-2xl bg-primary px-5 py-4 text-sm font-bold text-primary-foreground transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-70 sm:px-10"
                     >
                       <Send className="h-4 w-4" aria-hidden="true" />
                       {busy ? "Mengirim permohonan..." : "Ajukan peminjaman"}

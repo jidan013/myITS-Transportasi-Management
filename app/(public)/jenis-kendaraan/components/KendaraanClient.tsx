@@ -1,4 +1,3 @@
-
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
@@ -37,7 +36,7 @@ import {
   Gauge,
 } from "lucide-react"
 
-import type { Vehicle, VehicleStatus } from "@/types/vehicle"
+import type { Vehicle, VehicleLiveStatus } from "@/types/vehicle"
 import type { Booking } from "@/types/booking"
 import { getVehicles } from "@/lib/services/vehicle"
 import { getAllBookings } from "@/lib/services/booking-service"
@@ -46,25 +45,16 @@ import { getAllBookings } from "@/lib/services/booking-service"
    TYPES
 ============================================================ */
 
-type BookingRecord = Booking & {
-  id: number
-  nrp?: string
-  nama?: string
-  unit_kerja?: string
-  keperluan?: string
-  tujuan?: string
-  tanggal_pinjam?: string
-  tanggal_kembali?: string
-  vehicle_id?: number
-  vehicle?: Vehicle
-  created_at?: string
-}
+type BookingRecord = Booking
 
 type Periode = "Minggu Ini" | "Bulan Ini" | "3 Bulan" | "Tahun Ini"
 type Prioritas = "Tinggi" | "Sedang" | "Rendah"
+type StatusFilter = "Semua" | VehicleLiveStatus
 
 interface VehicleUtilization {
   vehicle: Vehicle
+  live: VehicleLiveStatus
+  kembali: string | null
   total_trip: number
   total_hari_pakai: number
   utilisasi_persen: number
@@ -96,12 +86,7 @@ interface BookingAggregate {
    CONSTANTS
 ============================================================ */
 
-const PERIODE_LIST: Periode[] = [
-  "Minggu Ini",
-  "Bulan Ini",
-  "3 Bulan",
-  "Tahun Ini",
-]
+const PERIODE_LIST: Periode[] = ["Minggu Ini", "Bulan Ini", "3 Bulan", "Tahun Ini"]
 
 const PERIODE_HARI: Record<Periode, number> = {
   "Minggu Ini": 7,
@@ -110,26 +95,16 @@ const PERIODE_HARI: Record<Periode, number> = {
   "Tahun Ini": 365,
 }
 
-const STATUS_LIST: Array<"Semua" | VehicleStatus> = [
-  "Semua",
-  "tersedia",
-  "sedang digunakan",
-]
+const STATUS_LABEL: Record<StatusFilter, string> = {
+  Semua: "Semua Status",
+  available: "Tersedia",
+  borrowed: "Dipinjam",
+  maintenance: "Perawatan",
+}
 
-const BULAN_ID = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "Mei",
-  "Jun",
-  "Jul",
-  "Agu",
-  "Sep",
-  "Okt",
-  "Nov",
-  "Des",
-]
+const STATUS_KEYS = Object.keys(STATUS_LABEL) as StatusFilter[]
+
+const BULAN_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
 
 const BLUE = "#013C9E"
 const YELLOW = "#FFBD07"
@@ -138,16 +113,24 @@ const YELLOW = "#FFBD07"
    DATE HELPERS
 ============================================================ */
 
-function parseDate(value?: string | null): Date | null {
+// Booking disimpan sebagai tanggal (UTC tengah malam). Ambil bagian "YYYY-MM-DD"
+// lalu buat tanggal lokal agar tidak bergeser sehari.
+function parseDay(value?: string | null): Date | null {
   if (!value) return null
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value)
+  if (!match) return null
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+  return Number.isNaN(date.getTime()) ? null : date
+}
 
-  const date = new Date(value)
+// "YYYY-MM-DD" untuk hari ini di WIB
+function todayKeyWIB(now: Date): string {
+  return now.toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" })
+}
 
-  if (Number.isNaN(date.getTime())) {
-    return null
-  }
-
-  return date
+function dayKey(value?: string | null): string | null {
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(value ?? "")
+  return m ? m[1] : null
 }
 
 function startOfDay(date: Date): Date {
@@ -169,81 +152,42 @@ function addDays(date: Date, days: number): Date {
 }
 
 function diffDaysInclusive(start: Date, end: Date): number {
-  const startUtc = Date.UTC(
-    start.getFullYear(),
-    start.getMonth(),
-    start.getDate(),
-  )
-
-  const endUtc = Date.UTC(
-    end.getFullYear(),
-    end.getMonth(),
-    end.getDate(),
-  )
-
+  const startUtc = Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())
+  const endUtc = Date.UTC(end.getFullYear(), end.getMonth(), end.getDate())
   return Math.max(1, Math.round((endUtc - startUtc) / 86400000) + 1)
 }
 
 function daysSince(date: Date, now: Date): number {
   const start = startOfDay(date).getTime()
   const end = startOfDay(now).getTime()
-
   return Math.max(0, Math.floor((end - start) / 86400000))
 }
 
 function formatDateID(date: Date): string {
-  return date.toLocaleDateString("id-ID", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  })
+  return date.toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" })
 }
 
-/**
- * Menghitung durasi booking yang benar-benar berada
- * di dalam periode laporan.
- *
- * Contoh:
- * Periode laporan : 1–30 Desember
- * Booking         : 28 November–5 Desember
- * Hari dihitung   : 1–5 Desember
- */
+function formatKey(key: string): string {
+  const d = parseDay(key)
+  return d ? formatDateID(d) : "-"
+}
+
+/** Hari booking yang benar-benar berada di dalam periode laporan. */
 function getOverlappingDuration(
   bookingStart: Date,
   bookingEnd: Date,
   rangeStart: Date,
   rangeEnd: Date,
 ): number {
-  const clippedStart = new Date(
-    Math.max(startOfDay(bookingStart).getTime(), rangeStart.getTime()),
-  )
-
-  const clippedEnd = new Date(
-    Math.min(endOfDay(bookingEnd).getTime(), rangeEnd.getTime()),
-  )
-
-  if (clippedStart > clippedEnd) {
-    return 0
-  }
-
+  const clippedStart = new Date(Math.max(startOfDay(bookingStart).getTime(), rangeStart.getTime()))
+  const clippedEnd = new Date(Math.min(endOfDay(bookingEnd).getTime(), rangeEnd.getTime()))
+  if (clippedStart > clippedEnd) return 0
   return diffDaysInclusive(clippedStart, clippedEnd)
 }
 
-/**
- * Mengambil tanggal mulai dan selesai booking.
- */
-function getBookingDates(booking: BookingRecord): {
-  start: Date | null
-  end: Date | null
-} {
-  const start =
-    parseDate(booking.tanggal_pinjam) ??
-    parseDate(booking.created_at)
-
-  const end =
-    parseDate(booking.tanggal_kembali) ??
-    start
-
+function getBookingDates(booking: BookingRecord): { start: Date | null; end: Date | null } {
+  const start = parseDay(booking.tanggal_pinjam) ?? parseDay(booking.created_at)
+  const end = parseDay(booking.tanggal_kembali) ?? start
   return { start, end }
 }
 
@@ -262,30 +206,30 @@ function prioritasFromUtilisasi(value: number): Prioritas {
 }
 
 function prioritasBadge(priority: Prioritas): string {
-  if (priority === "Tinggi") {
-    return "bg-[#013C9E]/8 text-[#013C9E] border border-[#013C9E]/20"
-  }
-
-  if (priority === "Sedang") {
-    return "bg-amber-50 text-amber-700 border border-amber-200"
-  }
-
+  if (priority === "Tinggi") return "bg-[#013C9E]/8 text-[#013C9E] border border-[#013C9E]/20"
+  if (priority === "Sedang") return "bg-amber-50 text-amber-700 border border-amber-200"
   return "bg-gray-100 text-gray-500 border border-gray-200"
 }
 
-function statusKendaraanBadge(status: VehicleStatus) {
-  if (status === "tersedia") {
+function statusBadge(status: VehicleLiveStatus) {
+  if (status === "borrowed") {
     return {
-      bg: "bg-emerald-50 text-emerald-700 border border-emerald-200",
-      dot: "bg-emerald-500",
-      label: "TERSEDIA",
+      bg: "bg-blue-50 text-blue-700 border border-blue-200",
+      dot: "bg-blue-500",
+      label: "DIPINJAM",
     }
   }
-
+  if (status === "maintenance") {
+    return {
+      bg: "bg-amber-50 text-amber-700 border border-amber-200",
+      dot: "bg-amber-500",
+      label: "PERAWATAN",
+    }
+  }
   return {
-    bg: "bg-blue-50 text-blue-700 border border-blue-200",
-    dot: "bg-blue-500",
-    label: "SEDANG DIGUNAKAN",
+    bg: "bg-emerald-50 text-emerald-700 border border-emerald-200",
+    dot: "bg-emerald-500",
+    label: "TERSEDIA",
   }
 }
 
@@ -299,38 +243,18 @@ function utilBarColor(value: number): string {
    SMALL COMPONENTS
 ============================================================ */
 
-function KategoriIcon({
-  jenis,
-  size = 16,
-}: {
-  jenis?: string
-  size?: number
-}) {
+function KategoriIcon({ jenis, size = 16 }: { jenis?: string; size?: number }) {
   const category = (jenis ?? "").toLowerCase()
 
-  if (
-    category.includes("bus") ||
-    category.includes("minibus") ||
-    category.includes("microbus")
-  ) {
+  if (category.includes("bus") || category.includes("minibus") || category.includes("microbus")) {
     return <Bus size={size} />
   }
-
-  if (
-    category.includes("truk") ||
-    category.includes("pickup")
-  ) {
+  if (category.includes("truk") || category.includes("pickup")) {
     return <Truck size={size} />
   }
-
-  if (
-    category.includes("elektrik") ||
-    category.includes("ev") ||
-    category.includes("elektro")
-  ) {
+  if (category.includes("elektrik") || category.includes("ev") || category.includes("elektro")) {
     return <Zap size={size} />
   }
-
   return <Car size={size} />
 }
 
@@ -355,47 +279,39 @@ function KpiCard({
         : "bg-[#013C9E]/8 text-[#013C9E]"
 
   return (
-    <div className="flex-1 min-w-[190px] rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
-      <div
-        className={`mb-4 flex h-10 w-10 items-center justify-center rounded-xl ${iconWrap}`}
-      >
-        {icon}
-      </div>
-
-      <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">
-        {label}
-      </p>
-
-      <p className="mb-1 truncate text-2xl font-black leading-tight text-gray-900">
-        {value}
-      </p>
-
-      <p className="text-xs leading-relaxed text-gray-500">
-        {sub}
-      </p>
+    <div className="min-w-[190px] flex-1 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+      <div className={`mb-4 flex h-10 w-10 items-center justify-center rounded-xl ${iconWrap}`}>{icon}</div>
+      <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">{label}</p>
+      <p className="mb-1 truncate text-2xl font-black leading-tight text-gray-900">{value}</p>
+      <p className="text-xs leading-relaxed text-gray-500">{sub}</p>
     </div>
   )
 }
 
 function UtilizationBar({ value }: { value: number }) {
   const safeValue = Math.min(100, Math.max(0, value))
-
   return (
     <div className="flex w-full items-center gap-2">
       <div className="h-2 flex-1 overflow-hidden rounded-full bg-gray-100">
         <div
           className="h-full rounded-full transition-all duration-500"
-          style={{
-            width: `${safeValue}%`,
-            backgroundColor: utilBarColor(safeValue),
-          }}
+          style={{ width: `${safeValue}%`, backgroundColor: utilBarColor(safeValue) }}
         />
       </div>
-
-      <span className="w-10 text-right text-xs font-black text-gray-900">
-        {safeValue}%
-      </span>
+      <span className="w-10 text-right text-xs font-black text-gray-900">{safeValue}%</span>
     </div>
+  )
+}
+
+function StatusPill({ status }: { status: VehicleLiveStatus }) {
+  const badge = statusBadge(status)
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[10px] font-black tracking-wider ${badge.bg}`}
+    >
+      <span className={`h-1.5 w-1.5 rounded-full ${badge.dot}`} />
+      {badge.label}
+    </span>
   )
 }
 
@@ -404,35 +320,35 @@ function FilterSelect({
   value,
   onChange,
   options,
+  label,
 }: {
   icon: ReactNode
   value: string
   onChange: (value: string) => void
-  options: string[]
+  options: Array<{ value: string; label: string }>
+  label: string
 }) {
   return (
     <div className="relative flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2">
       <span className="text-gray-400">{icon}</span>
-
       <select
         value={value}
+        aria-label={label}
         onChange={(event) => onChange(event.target.value)}
         className="cursor-pointer appearance-none bg-transparent pr-5 text-sm font-semibold text-gray-700 outline-none"
       >
         {options.map((option) => (
-          <option key={option} value={option}>
-            {option}
+          <option key={option.value} value={option.value}>
+            {option.label}
           </option>
         ))}
       </select>
-
-      <ChevronDown
-        size={13}
-        className="pointer-events-none absolute right-2.5 text-gray-400"
-      />
+      <ChevronDown size={13} className="pointer-events-none absolute right-2.5 text-gray-400" />
     </div>
   )
 }
+
+const toOptions = (values: string[]) => values.map((v) => ({ value: v, label: v }))
 
 /* ============================================================
    MAIN PAGE
@@ -452,7 +368,7 @@ export default function FleetUtilizationPage() {
   const [periode, setPeriode] = useState<Periode>("Bulan Ini")
   const [divisi, setDivisi] = useState("Semua")
   const [kategori, setKategori] = useState("Semua")
-  const [status, setStatus] = useState<"Semua" | VehicleStatus>("Semua")
+  const [status, setStatus] = useState<StatusFilter>("Semua")
   const [search, setSearch] = useState("")
   const [sortDesc, setSortDesc] = useState(true)
 
@@ -462,10 +378,7 @@ export default function FleetUtilizationPage() {
 
   const fetchData = useCallback(async (showLoading = false) => {
     const requestId = ++requestIdRef.current
-
-    if (showLoading) {
-      setLoading(true)
-    }
+    if (showLoading) setLoading(true)
 
     try {
       const [vehicleResponse, bookingResponse] = await Promise.all([
@@ -473,47 +386,31 @@ export default function FleetUtilizationPage() {
         getAllBookings({ status: "disetujui" }),
       ])
 
-      if (requestId !== requestIdRef.current) {
-        return
-      }
+      if (requestId !== requestIdRef.current) return
 
       setVehicles(vehicleResponse ?? [])
-      setBookings((bookingResponse.data ?? []) as BookingRecord[])
+      setBookings(bookingResponse.data ?? [])
       setAsOf(new Date())
       setError(null)
     } catch (fetchError) {
-      console.error(
-        "Failed to load fleet utilization data:",
-        fetchError,
-      )
-
-      if (requestId !== requestIdRef.current) {
-        return
-      }
-
-      setError(
-        "Gagal memuat data utilisasi armada. Periksa koneksi Anda dan coba lagi.",
-      )
+      console.error("Failed to load fleet utilization data:", fetchError)
+      if (requestId !== requestIdRef.current) return
+      setError("Gagal memuat data utilisasi armada. Periksa koneksi Anda dan coba lagi.")
     } finally {
-      if (requestId === requestIdRef.current) {
-        setLoading(false)
-      }
+      if (requestId === requestIdRef.current) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-  const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      void fetchData()
+    }, 0)
 
-  const timer = window.setTimeout(() => {
-    void fetchData()
-  }, 0)
-
-  return () => {
-    window.clearTimeout(timer)
-    controller.abort()
-    requestIdRef.current += 1
-  }
-}, [fetchData])
+    return () => {
+      window.clearTimeout(timer)
+      requestIdRef.current += 1
+    }
+  }, [fetchData])
 
   const handleRefresh = useCallback(() => {
     void fetchData(true)
@@ -524,15 +421,38 @@ export default function FleetUtilizationPage() {
   ========================================================== */
 
   const rangeDays = PERIODE_HARI[periode]
+  const rangeEnd = useMemo(() => endOfDay(asOf), [asOf])
+  const rangeStart = useMemo(() => startOfDay(addDays(asOf, -(rangeDays - 1))), [asOf, rangeDays])
 
-  const rangeEnd = useMemo(
-    () => endOfDay(asOf),
-    [asOf],
-  )
+  /* ==========================================================
+     STATUS HARI INI (dari booking disetujui yang mencakup hari ini)
+  ========================================================== */
 
-  const rangeStart = useMemo(
-    () => startOfDay(addDays(asOf, -(rangeDays - 1))),
-    [asOf, rangeDays],
+  // vehicle_id -> tanggal kembali (YYYY-MM-DD) untuk booking yang sedang berjalan
+  const activeToday = useMemo(() => {
+    const today = todayKeyWIB(asOf)
+    const map = new Map<number, string>()
+
+    for (const booking of bookings) {
+      const from = dayKey(booking.tanggal_pinjam)
+      const to = dayKey(booking.tanggal_kembali)
+      const vehicleId = booking.vehicle_id ?? booking.vehicle?.id
+      if (!from || !to || vehicleId == null) continue
+      if (from <= today && today <= to) {
+        const current = map.get(vehicleId)
+        if (!current || to > current) map.set(vehicleId, to)
+      }
+    }
+    return map
+  }, [bookings, asOf])
+
+  const liveOf = useCallback(
+    (vehicle: Vehicle): VehicleLiveStatus => {
+      if (vehicle.live_status) return vehicle.live_status
+      if (vehicle.status_ketersediaan !== "tersedia") return "maintenance"
+      return activeToday.has(vehicle.id) ? "borrowed" : "available"
+    },
+    [activeToday],
   )
 
   /* ==========================================================
@@ -543,26 +463,14 @@ export default function FleetUtilizationPage() {
     const categories = vehicles
       .map((vehicle) => vehicle.jenis_kendaraan)
       .filter((value): value is string => Boolean(value))
-
-    return [
-      "Semua",
-      ...Array.from(new Set(categories)).sort((a, b) =>
-        a.localeCompare(b, "id"),
-      ),
-    ]
+    return ["Semua", ...Array.from(new Set(categories)).sort((a, b) => a.localeCompare(b, "id"))]
   }, [vehicles])
 
   const divisiOptions = useMemo(() => {
     const divisions = bookings
       .map((booking) => booking.unit_kerja)
       .filter((value): value is string => Boolean(value))
-
-    return [
-      "Semua",
-      ...Array.from(new Set(divisions)).sort((a, b) =>
-        a.localeCompare(b, "id"),
-      ),
-    ]
+    return ["Semua", ...Array.from(new Set(divisions)).sort((a, b) => a.localeCompare(b, "id"))]
   }, [bookings])
 
   /* ==========================================================
@@ -571,19 +479,13 @@ export default function FleetUtilizationPage() {
 
   const bookingsInScope = useMemo(() => {
     return bookings.filter((booking) => {
+      if (booking.status !== "disetujui") return false
+
       const { start, end } = getBookingDates(booking)
+      if (!start || !end) return false
 
-      if (!start || !end) {
-        return false
-      }
-
-      const overlaps =
-        startOfDay(start) <= rangeEnd &&
-        endOfDay(end) >= rangeStart
-
-      const matchesDivision =
-        divisi === "Semua" ||
-        booking.unit_kerja === divisi
+      const overlaps = startOfDay(start) <= rangeEnd && endOfDay(end) >= rangeStart
+      const matchesDivision = divisi === "Semua" || booking.unit_kerja === divisi
 
       return overlaps && matchesDivision
     })
@@ -597,55 +499,25 @@ export default function FleetUtilizationPage() {
     const map = new Map<number, BookingAggregate>()
 
     for (const booking of bookingsInScope) {
-      const vehicleId =
-        booking.vehicle_id ??
-        booking.vehicle?.id
-
-      if (vehicleId == null) {
-        continue
-      }
+      const vehicleId = booking.vehicle_id ?? booking.vehicle?.id
+      if (vehicleId == null) continue
 
       const { start, end } = getBookingDates(booking)
+      if (!start || !end) continue
 
-      if (!start || !end) {
-        continue
-      }
+      const duration = getOverlappingDuration(start, end, rangeStart, rangeEnd)
+      if (duration <= 0) continue
 
-      const duration = getOverlappingDuration(
-        start,
-        end,
-        rangeStart,
-        rangeEnd,
-      )
-
-      if (duration <= 0) {
-        continue
-      }
-
-      const entry = map.get(vehicleId) ?? {
-        trip: 0,
-        hariPakai: 0,
-        lastDate: null,
-        divisiCount: {},
-      }
+      const entry = map.get(vehicleId) ?? { trip: 0, hariPakai: 0, lastDate: null, divisiCount: {} }
 
       entry.trip += 1
       entry.hariPakai += duration
 
-      const clippedEnd = new Date(
-        Math.min(endOfDay(end).getTime(), rangeEnd.getTime()),
-      )
-
-      if (
-        !entry.lastDate ||
-        clippedEnd > entry.lastDate
-      ) {
-        entry.lastDate = clippedEnd
-      }
+      const clippedEnd = new Date(Math.min(endOfDay(end).getTime(), rangeEnd.getTime()))
+      if (!entry.lastDate || clippedEnd > entry.lastDate) entry.lastDate = clippedEnd
 
       if (booking.unit_kerja) {
-        entry.divisiCount[booking.unit_kerja] =
-          (entry.divisiCount[booking.unit_kerja] ?? 0) + 1
+        entry.divisiCount[booking.unit_kerja] = (entry.divisiCount[booking.unit_kerja] ?? 0) + 1
       }
 
       map.set(vehicleId, entry)
@@ -663,32 +535,17 @@ export default function FleetUtilizationPage() {
 
     return vehicles
       .filter((vehicle) => {
-        const matchesCategory =
-          kategori === "Semua" ||
-          vehicle.jenis_kendaraan === kategori
+        const matchesCategory = kategori === "Semua" || vehicle.jenis_kendaraan === kategori
+        const matchesStatus = status === "Semua" || liveOf(vehicle) === status
 
-        const matchesStatus =
-          status === "Semua" ||
-          vehicle.status_ketersediaan === status
-
-        const searchableText = [
-          vehicle.nama_kendaraan,
-          vehicle.nomor_polisi,
-          vehicle.jenis_kendaraan,
-        ]
+        const searchableText = [vehicle.nama_kendaraan, vehicle.nomor_polisi, vehicle.jenis_kendaraan]
           .filter(Boolean)
           .join(" ")
           .toLowerCase()
 
-        const matchesSearch =
-          !normalizedSearch ||
-          searchableText.includes(normalizedSearch)
+        const matchesSearch = !normalizedSearch || searchableText.includes(normalizedSearch)
 
-        return (
-          matchesCategory &&
-          matchesStatus &&
-          matchesSearch
-        )
+        return matchesCategory && matchesStatus && matchesSearch
       })
       .map((vehicle) => {
         const aggregate = utilizationByVehicleId.get(vehicle.id)
@@ -696,32 +553,23 @@ export default function FleetUtilizationPage() {
         const totalTrip = aggregate?.trip ?? 0
         const totalHariPakai = aggregate?.hariPakai ?? 0
 
-        const utilizationPercentage = Math.min(
-          100,
-          Math.round((totalHariPakai / rangeDays) * 100),
-        )
+        const utilizationPercentage = Math.min(100, Math.round((totalHariPakai / rangeDays) * 100))
 
-        const daysUnused = aggregate?.lastDate
-          ? daysSince(aggregate.lastDate, asOf)
-          : null
+        const daysUnused = aggregate?.lastDate ? daysSince(aggregate.lastDate, asOf) : null
 
         let mainDivision = "-"
         let otherDivisionCount = 0
 
-        if (
-          aggregate &&
-          Object.keys(aggregate.divisiCount).length > 0
-        ) {
-          const sortedDivisions = Object.entries(
-            aggregate.divisiCount,
-          ).sort((a, b) => b[1] - a[1])
-
+        if (aggregate && Object.keys(aggregate.divisiCount).length > 0) {
+          const sortedDivisions = Object.entries(aggregate.divisiCount).sort((a, b) => b[1] - a[1])
           mainDivision = sortedDivisions[0][0]
           otherDivisionCount = sortedDivisions.length - 1
         }
 
         return {
           vehicle,
+          live: liveOf(vehicle),
+          kembali: activeToday.get(vehicle.id) ?? vehicle.kembali_pada?.slice(0, 10) ?? null,
           total_trip: totalTrip,
           total_hari_pakai: totalHariPakai,
           utilisasi_persen: utilizationPercentage,
@@ -731,15 +579,7 @@ export default function FleetUtilizationPage() {
           divisi_lain_count: otherDivisionCount,
         }
       })
-  }, [
-    vehicles,
-    kategori,
-    status,
-    search,
-    utilizationByVehicleId,
-    rangeDays,
-    asOf,
-  ])
+  }, [vehicles, kategori, status, search, utilizationByVehicleId, rangeDays, asOf, liveOf, activeToday])
 
   /* ==========================================================
      SORTING
@@ -748,9 +588,7 @@ export default function FleetUtilizationPage() {
   const sorted = useMemo(
     () =>
       [...utilization].sort((a, b) =>
-        sortDesc
-          ? b.utilisasi_persen - a.utilisasi_persen
-          : a.utilisasi_persen - b.utilisasi_persen,
+        sortDesc ? b.utilisasi_persen - a.utilisasi_persen : a.utilisasi_persen - b.utilisasi_persen,
       ),
     [utilization, sortDesc],
   )
@@ -760,54 +598,36 @@ export default function FleetUtilizationPage() {
   ========================================================== */
 
   const rataRataUtilisasi = useMemo(() => {
-    if (utilization.length === 0) {
-      return 0
-    }
-
-    const total = utilization.reduce(
-      (sum, item) => sum + item.utilisasi_persen,
-      0,
-    )
-
+    if (utilization.length === 0) return 0
+    const total = utilization.reduce((sum, item) => sum + item.utilisasi_persen, 0)
     return round1(total / utilization.length)
   }, [utilization])
 
   const palingSeringDigunakan = useMemo(() => {
-    if (utilization.length === 0) {
-      return null
-    }
-
-    return [...utilization].sort(
-      (a, b) => b.total_trip - a.total_trip,
-    )[0]
+    if (utilization.length === 0) return null
+    return [...utilization].sort((a, b) => b.total_trip - a.total_trip)[0]
   }, [utilization])
 
   const prioritasTertinggi = useMemo(() => {
-    if (utilization.length === 0) {
-      return null
-    }
-
-    return [...utilization].sort(
-      (a, b) => b.utilisasi_persen - a.utilisasi_persen,
-    )[0]
+    if (utilization.length === 0) return null
+    return [...utilization].sort((a, b) => b.utilisasi_persen - a.utilisasi_persen)[0]
   }, [utilization])
 
   const underutilized = useMemo(
     () =>
       [...utilization]
         .filter((item) => item.utilisasi_persen < 30)
-        .sort(
-          (a, b) => a.utilisasi_persen - b.utilisasi_persen,
-        ),
+        .sort((a, b) => a.utilisasi_persen - b.utilisasi_persen),
     [utilization],
   )
 
   const sedangDigunakanSekarang = useMemo(
-    () =>
-      utilization.filter(
-        (item) =>
-          item.vehicle.status_ketersediaan === "sedang digunakan",
-      ).length,
+    () => utilization.filter((item) => item.live === "borrowed").length,
+    [utilization],
+  )
+
+  const perawatanSekarang = useMemo(
+    () => utilization.filter((item) => item.live === "maintenance").length,
     [utilization],
   )
 
@@ -818,12 +638,10 @@ export default function FleetUtilizationPage() {
   const top10Chart = useMemo(
     () =>
       [...utilization]
-        .sort(
-          (a, b) =>
-            b.utilisasi_persen - a.utilisasi_persen,
-        )
+        .sort((a, b) => b.utilisasi_persen - a.utilisasi_persen)
         .slice(0, 10)
         .map((item) => ({
+          id: item.vehicle.id,
           name:
             item.vehicle.nama_kendaraan.length > 16
               ? `${item.vehicle.nama_kendaraan.slice(0, 15)}…`
@@ -838,14 +656,9 @@ export default function FleetUtilizationPage() {
   ========================================================== */
 
   const trendChart = useMemo(() => {
-    const vehicleIds = new Set(
-      utilization.map((item) => item.vehicle.id),
-    )
+    const vehicleIds = new Set(utilization.map((item) => item.vehicle.id))
 
-    const months: Array<{
-      key: string
-      label: string
-    }> = []
+    const months: Array<{ key: string; label: string }> = []
 
     const cursor = new Date(asOf)
     cursor.setDate(1)
@@ -854,7 +667,6 @@ export default function FleetUtilizationPage() {
     for (let index = 5; index >= 0; index -= 1) {
       const date = new Date(cursor)
       date.setMonth(date.getMonth() - index)
-
       months.push({
         key: `${date.getFullYear()}-${date.getMonth()}`,
         label: BULAN_ID[date.getMonth()],
@@ -864,39 +676,20 @@ export default function FleetUtilizationPage() {
     const counts: Record<string, number> = {}
 
     for (const booking of bookings) {
-      const vehicleId =
-        booking.vehicle_id ??
-        booking.vehicle?.id
+      if (booking.status !== "disetujui") continue
 
-      if (
-        vehicleId == null ||
-        !vehicleIds.has(vehicleId)
-      ) {
-        continue
-      }
-
-      if (
-        divisi !== "Semua" &&
-        booking.unit_kerja !== divisi
-      ) {
-        continue
-      }
+      const vehicleId = booking.vehicle_id ?? booking.vehicle?.id
+      if (vehicleId == null || !vehicleIds.has(vehicleId)) continue
+      if (divisi !== "Semua" && booking.unit_kerja !== divisi) continue
 
       const { start } = getBookingDates(booking)
-
-      if (!start) {
-        continue
-      }
+      if (!start) continue
 
       const key = `${start.getFullYear()}-${start.getMonth()}`
-
       counts[key] = (counts[key] ?? 0) + 1
     }
 
-    return months.map((month) => ({
-      bulan: month.label,
-      totalTrip: counts[month.key] ?? 0,
-    }))
+    return months.map((month) => ({ bulan: month.label, totalTrip: counts[month.key] ?? 0 }))
   }, [bookings, utilization, asOf, divisi])
 
   /* ==========================================================
@@ -904,82 +697,41 @@ export default function FleetUtilizationPage() {
   ========================================================== */
 
   const usageLog = useMemo<UsageLogItem[]>(() => {
-    const vehicleMap = new Map(
-      vehicles.map((vehicle) => [vehicle.id, vehicle]),
-    )
+    const vehicleMap = new Map(vehicles.map((vehicle) => [vehicle.id, vehicle]))
 
     return [...bookingsInScope]
       .filter((booking) => {
-        const vehicleId =
-          booking.vehicle_id ??
-          booking.vehicle?.id
-
-        return (
-          vehicleId != null &&
-          vehicleMap.has(vehicleId)
-        )
+        const vehicleId = booking.vehicle_id ?? booking.vehicle?.id
+        return vehicleId != null && vehicleMap.has(vehicleId)
       })
       .sort((a, b) => {
         const dateA = getBookingDates(a).start
         const dateB = getBookingDates(b).start
-
-        return (
-          (dateB?.getTime() ?? 0) -
-          (dateA?.getTime() ?? 0)
-        )
+        return (dateB?.getTime() ?? 0) - (dateA?.getTime() ?? 0)
       })
       .slice(0, 10)
       .map((booking) => {
-        const vehicleId =
-          booking.vehicle_id ??
-          booking.vehicle?.id
-
-        const vehicle =
-          vehicleId != null
-            ? vehicleMap.get(vehicleId)
-            : undefined
-
+        const vehicleId = booking.vehicle_id ?? booking.vehicle?.id
+        const vehicle = vehicleId != null ? vehicleMap.get(vehicleId) : undefined
         const { start, end } = getBookingDates(booking)
 
-        const duration =
-          start && end
-            ? getOverlappingDuration(
-                start,
-                end,
-                rangeStart,
-                rangeEnd,
-              )
-            : 0
+        const duration = start && end ? getOverlappingDuration(start, end, rangeStart, rangeEnd) : 0
 
         return {
           id: booking.id,
           tanggal: start ? formatDateID(start) : "-",
-          kendaraan:
-            vehicle?.nama_kendaraan ??
-            booking.vehicle?.nama_kendaraan ??
-            "Kendaraan tidak diketahui",
-          nomor_polisi:
-            vehicle?.nomor_polisi ??
-            booking.vehicle?.nomor_polisi ??
-            "-",
+          kendaraan: vehicle?.nama_kendaraan ?? booking.vehicle?.nama_kendaraan ?? "Kendaraan tidak diketahui",
+          nomor_polisi: vehicle?.nomor_polisi ?? booking.vehicle?.nomor_polisi ?? "-",
           peminjam: booking.nama ?? "-",
           divisi: booking.unit_kerja ?? "-",
-          tujuan:
-            booking.keperluan ??
-            booking.tujuan ??
-            "-",
+          tujuan: booking.keperluan ?? booking.tujuan ?? "-",
           durasi_hari: duration,
         }
       })
-  }, [
-    bookingsInScope,
-    vehicles,
-    rangeStart,
-    rangeEnd,
-  ])
+  }, [bookingsInScope, vehicles, rangeStart, rangeEnd])
 
   /* ==========================================================
-     LOADING STATE
+     LOADING & ERROR STATE
   ========================================================== */
 
   if (loading) {
@@ -988,26 +740,15 @@ export default function FleetUtilizationPage() {
         <div className="flex flex-col items-center gap-4">
           <motion.div
             animate={{ rotate: 360 }}
-            transition={{
-              duration: 1,
-              repeat: Infinity,
-              ease: "linear",
-            }}
+            transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
           >
             <RefreshCw className="h-10 w-10 text-[#013C9E]" />
           </motion.div>
-
-          <p className="text-sm font-medium text-gray-400">
-            Memuat data utilisasi armada...
-          </p>
+          <p className="text-sm font-medium text-gray-400">Memuat data utilisasi armada...</p>
         </div>
       </div>
     )
   }
-
-  /* ==========================================================
-     ERROR STATE
-  ========================================================== */
 
   if (error) {
     return (
@@ -1015,11 +756,7 @@ export default function FleetUtilizationPage() {
         <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-red-50 text-red-600">
           <AlertTriangle size={22} />
         </div>
-
-        <p className="max-w-sm text-center text-sm text-gray-500">
-          {error}
-        </p>
-
+        <p className="max-w-sm text-center text-sm text-gray-500">{error}</p>
         <button
           type="button"
           onClick={handleRefresh}
@@ -1038,7 +775,6 @@ export default function FleetUtilizationPage() {
 
   return (
     <div className="w-full space-y-8 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-
       {/* HEADER */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
@@ -1048,20 +784,15 @@ export default function FleetUtilizationPage() {
             <span>Jenis Kendaraan</span>
           </div>
 
-          <h1 className="text-2xl font-black text-gray-900 sm:text-3xl">
-            Utilisasi Armada Kendaraan
-          </h1>
+          <h1 className="text-2xl font-black text-gray-900 sm:text-3xl">Utilisasi Armada Kendaraan</h1>
 
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-gray-500">
-            Status ketersediaan kendaraan saat ini beserta riwayat
-            penggunaannya berdasarkan data booking yang telah
-            disetujui. Pantau kendaraan yang sedang digunakan,
-            tingkat utilisasi, dan aset yang jarang dipakai.
+            Status kendaraan hari ini (tersedia, dipinjam, perawatan) beserta riwayat penggunaannya
+            berdasarkan booking yang telah disetujui. Pantau tingkat utilisasi dan aset yang jarang
+            dipakai.
           </p>
 
-          <p className="mt-2 text-xs text-gray-400">
-            Pembaruan data: {asOf.toLocaleString("id-ID")}
-          </p>
+          <p className="mt-2 text-xs text-gray-400">Pembaruan data: {asOf.toLocaleString("id-ID")}</p>
         </div>
 
         <button
@@ -1083,39 +814,39 @@ export default function FleetUtilizationPage() {
       >
         <div className="mr-1 flex items-center gap-1.5 text-gray-400">
           <Filter size={14} />
-          <span className="text-[11px] font-bold uppercase tracking-widest">
-            Filter
-          </span>
+          <span className="text-[11px] font-bold uppercase tracking-widest">Filter</span>
         </div>
 
         <FilterSelect
+          label="Periode"
           icon={<Calendar size={14} />}
           value={periode}
           onChange={(value) => setPeriode(value as Periode)}
-          options={PERIODE_LIST}
+          options={toOptions(PERIODE_LIST)}
         />
 
         <FilterSelect
+          label="Divisi peminjam"
           icon={<Building2 size={14} />}
           value={divisi}
           onChange={setDivisi}
-          options={divisiOptions}
+          options={toOptions(divisiOptions)}
         />
 
         <FilterSelect
+          label="Kategori kendaraan"
           icon={<Layers size={14} />}
           value={kategori}
           onChange={setKategori}
-          options={kategoriOptions}
+          options={toOptions(kategoriOptions)}
         />
 
         <FilterSelect
+          label="Status kendaraan"
           icon={<Activity size={14} />}
           value={status}
-          onChange={(value) =>
-            setStatus(value as "Semua" | VehicleStatus)
-          }
-          options={STATUS_LIST}
+          onChange={(value) => setStatus(value as StatusFilter)}
+          options={STATUS_KEYS.map((key) => ({ value: key, label: STATUS_LABEL[key] }))}
         />
 
         <div className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 sm:ml-auto sm:max-w-[280px]">
@@ -1125,6 +856,7 @@ export default function FleetUtilizationPage() {
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder="Cari kendaraan, plat, atau jenis..."
+            aria-label="Cari kendaraan"
             className="w-full min-w-0 bg-transparent text-sm text-gray-700 outline-none placeholder:text-gray-400"
           />
 
@@ -1150,9 +882,9 @@ export default function FleetUtilizationPage() {
       >
         <KpiCard
           icon={<Activity size={18} />}
-          label="Sedang Digunakan Saat Ini"
+          label="Sedang Dipinjam Hari Ini"
           value={`${sedangDigunakanSekarang} Unit`}
-          sub={`Status ketersediaan · dari ${utilization.length} kendaraan sesuai filter`}
+          sub={`${perawatanSekarang} perawatan · dari ${utilization.length} kendaraan sesuai filter`}
         />
 
         <KpiCard
@@ -1165,11 +897,7 @@ export default function FleetUtilizationPage() {
         <KpiCard
           icon={<Award size={18} />}
           label="Paling Sering Digunakan"
-          value={
-            palingSeringDigunakan
-              ? palingSeringDigunakan.vehicle.nama_kendaraan
-              : "-"
-          }
+          value={palingSeringDigunakan ? palingSeringDigunakan.vehicle.nama_kendaraan : "-"}
           sub={
             palingSeringDigunakan
               ? `${palingSeringDigunakan.total_trip} booking disetujui pada periode ini`
@@ -1181,11 +909,7 @@ export default function FleetUtilizationPage() {
         <KpiCard
           icon={<TrendingUp size={18} />}
           label="Prioritas Operasional Tertinggi"
-          value={
-            prioritasTertinggi
-              ? prioritasTertinggi.vehicle.nama_kendaraan
-              : "-"
-          }
+          value={prioritasTertinggi ? prioritasTertinggi.vehicle.nama_kendaraan : "-"}
           sub={
             prioritasTertinggi
               ? `Utilisasi ${prioritasTertinggi.utilisasi_persen}% · ${prioritasTertinggi.divisi_utama}`
@@ -1234,30 +958,16 @@ export default function FleetUtilizationPage() {
 
             <div className="relative z-10 grid grid-cols-3 gap-3">
               <div className="border-t border-white/10 pt-3">
-                <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-blue-200">
-                  Booking
-                </p>
-                <p className="text-lg font-black">
-                  {palingSeringDigunakan.total_trip}
-                </p>
+                <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-blue-200">Booking</p>
+                <p className="text-lg font-black">{palingSeringDigunakan.total_trip}</p>
               </div>
-
               <div className="border-t border-white/10 pt-3">
-                <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-blue-200">
-                  Hari Pakai
-                </p>
-                <p className="text-lg font-black">
-                  {palingSeringDigunakan.total_hari_pakai}
-                </p>
+                <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-blue-200">Hari Pakai</p>
+                <p className="text-lg font-black">{palingSeringDigunakan.total_hari_pakai}</p>
               </div>
-
               <div className="border-t border-white/10 pt-3">
-                <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-blue-200">
-                  Utilisasi
-                </p>
-                <p className="text-lg font-black">
-                  {palingSeringDigunakan.utilisasi_persen}%
-                </p>
+                <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-blue-200">Utilisasi</p>
+                <p className="text-lg font-black">{palingSeringDigunakan.utilisasi_persen}%</p>
               </div>
             </div>
           </div>
@@ -1284,9 +994,7 @@ export default function FleetUtilizationPage() {
             </p>
 
             <div className="relative z-10 space-y-3">
-              <UtilizationBar
-                value={prioritasTertinggi.utilisasi_persen}
-              />
+              <UtilizationBar value={prioritasTertinggi.utilisasi_persen} />
 
               <div className="flex flex-wrap items-center gap-2">
                 <span
@@ -1294,21 +1002,7 @@ export default function FleetUtilizationPage() {
                 >
                   PRIORITAS {prioritasTertinggi.prioritas.toUpperCase()}
                 </span>
-
-                {(() => {
-                  const badge = statusKendaraanBadge(
-                    prioritasTertinggi.vehicle.status_ketersediaan,
-                  )
-
-                  return (
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[10px] font-black tracking-wider ${badge.bg}`}
-                    >
-                      <span className={`h-1.5 w-1.5 rounded-full ${badge.dot}`} />
-                      {badge.label}
-                    </span>
-                  )
-                })()}
+                <StatusPill status={prioritasTertinggi.live} />
               </div>
             </div>
           </div>
@@ -1330,9 +1024,7 @@ export default function FleetUtilizationPage() {
             </div>
 
             <div>
-              <h2 className="text-base font-black text-gray-900">
-                10 Kendaraan Utilisasi Tertinggi
-              </h2>
+              <h2 className="text-base font-black text-gray-900">10 Kendaraan Utilisasi Tertinggi</h2>
               <p className="text-xs text-gray-400">
                 Persentase hari terpakai vs. periode {periode.toLowerCase()}
               </p>
@@ -1342,30 +1034,14 @@ export default function FleetUtilizationPage() {
           {top10Chart.length > 0 ? (
             <div className="h-72">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={top10Chart}
-                  margin={{
-                    top: 4,
-                    right: 8,
-                    bottom: 0,
-                    left: -16,
-                  }}
-                >
-                  <CartesianGrid
-                    strokeDasharray="4 4"
-                    stroke="#F1F5F9"
-                    vertical={false}
-                  />
+                <BarChart data={top10Chart} margin={{ top: 4, right: 8, bottom: 0, left: -16 }}>
+                  <CartesianGrid strokeDasharray="4 4" stroke="#F1F5F9" vertical={false} />
 
                   <XAxis
                     dataKey="name"
                     axisLine={false}
                     tickLine={false}
-                    tick={{
-                      fontSize: 10,
-                      fontWeight: 600,
-                      fill: "#94A3B8",
-                    }}
+                    tick={{ fontSize: 10, fontWeight: 600, fill: "#94A3B8" }}
                     interval={0}
                     angle={-30}
                     textAnchor="end"
@@ -1375,10 +1051,7 @@ export default function FleetUtilizationPage() {
                   <YAxis
                     axisLine={false}
                     tickLine={false}
-                    tick={{
-                      fontSize: 12,
-                      fill: "#94A3B8",
-                    }}
+                    tick={{ fontSize: 12, fill: "#94A3B8" }}
                     domain={[0, 100]}
                   />
 
@@ -1390,21 +1063,12 @@ export default function FleetUtilizationPage() {
                       boxShadow: "0 8px 24px rgba(0,0,0,0.08)",
                       fontSize: "13px",
                     }}
-                    formatter={(value) => [
-                      `${Number(value)}%`,
-                      "Utilisasi",
-                    ]}
+                    formatter={(value) => [`${Number(value)}%`, "Utilisasi"]}
                   />
 
-                  <Bar
-                    dataKey="utilisasi"
-                    radius={[6, 6, 0, 0]}
-                  >
+                  <Bar dataKey="utilisasi" radius={[6, 6, 0, 0]}>
                     {top10Chart.map((entry) => (
-                      <Cell
-                        key={entry.name}
-                        fill={utilBarColor(entry.utilisasi)}
-                      />
+                      <Cell key={entry.id} fill={utilBarColor(entry.utilisasi)} />
                     ))}
                   </Bar>
                 </BarChart>
@@ -1425,71 +1089,34 @@ export default function FleetUtilizationPage() {
             </div>
 
             <div>
-              <h2 className="text-base font-black text-gray-900">
-                Tren Booking Disetujui
-              </h2>
-              <p className="text-xs text-gray-400">
-                Total booking per bulan, 6 bulan terakhir
-              </p>
+              <h2 className="text-base font-black text-gray-900">Tren Booking Disetujui</h2>
+              <p className="text-xs text-gray-400">Total booking per bulan, 6 bulan terakhir</p>
             </div>
           </div>
 
           <div className="h-72">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart
-                data={trendChart}
-                margin={{
-                  top: 4,
-                  right: 8,
-                  bottom: 0,
-                  left: -16,
-                }}
-              >
+              <AreaChart data={trendChart} margin={{ top: 4, right: 8, bottom: 0, left: -16 }}>
                 <defs>
-                  <linearGradient
-                    id="fleetTrendFill"
-                    x1="0"
-                    y1="0"
-                    x2="0"
-                    y2="1"
-                  >
-                    <stop
-                      offset="0%"
-                      stopColor={BLUE}
-                      stopOpacity={0.25}
-                    />
-                    <stop
-                      offset="100%"
-                      stopColor={BLUE}
-                      stopOpacity={0}
-                    />
+                  <linearGradient id="fleetTrendFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={BLUE} stopOpacity={0.25} />
+                    <stop offset="100%" stopColor={BLUE} stopOpacity={0} />
                   </linearGradient>
                 </defs>
 
-                <CartesianGrid
-                  strokeDasharray="4 4"
-                  stroke="#F1F5F9"
-                  vertical={false}
-                />
+                <CartesianGrid strokeDasharray="4 4" stroke="#F1F5F9" vertical={false} />
 
                 <XAxis
                   dataKey="bulan"
                   axisLine={false}
                   tickLine={false}
-                  tick={{
-                    fontSize: 12,
-                    fontWeight: 600,
-                    fill: "#94A3B8",
-                  }}
+                  tick={{ fontSize: 12, fontWeight: 600, fill: "#94A3B8" }}
                 />
 
                 <YAxis
                   axisLine={false}
                   tickLine={false}
-                  tick={{
-                    fontSize: 12,
-                    fill: "#94A3B8",
-                  }}
+                  tick={{ fontSize: 12, fill: "#94A3B8" }}
                   allowDecimals={false}
                 />
 
@@ -1501,10 +1128,7 @@ export default function FleetUtilizationPage() {
                     boxShadow: "0 8px 24px rgba(0,0,0,0.08)",
                     fontSize: "13px",
                   }}
-                  formatter={(value) => [
-                    `${Number(value)} booking`,
-                    "Total",
-                  ]}
+                  formatter={(value) => [`${Number(value)} booking`, "Total"]}
                 />
 
                 <Area
@@ -1513,18 +1137,8 @@ export default function FleetUtilizationPage() {
                   stroke={BLUE}
                   strokeWidth={2.5}
                   fill="url(#fleetTrendFill)"
-                  dot={{
-                    fill: "#FFFFFF",
-                    strokeWidth: 2.5,
-                    stroke: BLUE,
-                    r: 4,
-                  }}
-                  activeDot={{
-                    r: 6,
-                    fill: YELLOW,
-                    strokeWidth: 3,
-                    stroke: BLUE,
-                  }}
+                  dot={{ fill: "#FFFFFF", strokeWidth: 2.5, stroke: BLUE, r: 4 }}
+                  activeDot={{ r: 6, fill: YELLOW, strokeWidth: 3, stroke: BLUE }}
                 />
               </AreaChart>
             </ResponsiveContainer>
@@ -1546,67 +1160,49 @@ export default function FleetUtilizationPage() {
             </div>
 
             <div>
-              <h2 className="text-base font-black text-gray-900">
-                Kendaraan Underutilized
-              </h2>
+              <h2 className="text-base font-black text-gray-900">Kendaraan Underutilized</h2>
               <p className="text-xs text-gray-500">
-                Utilisasi di bawah 30% pada periode {periode.toLowerCase()}.
-                Pertimbangkan realokasi atau evaluasi aset.
+                Utilisasi di bawah 30% pada periode {periode.toLowerCase()}. Pertimbangkan realokasi atau
+                evaluasi aset.
               </p>
             </div>
           </div>
 
           <div className="divide-y divide-gray-50">
-            {underutilized.map((item) => {
-              const badge = statusKendaraanBadge(
-                item.vehicle.status_ketersediaan,
-              )
-
-              return (
-                <div
-                  key={item.vehicle.id}
-                  className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 sm:px-6"
-                >
-                  <div className="flex min-w-[220px] items-center gap-3">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-red-50 text-red-500">
-                      <KategoriIcon
-                        jenis={item.vehicle.jenis_kendaraan}
-                        size={15}
-                      />
-                    </div>
-
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold text-gray-900">
-                        {item.vehicle.nama_kendaraan}
-                      </p>
-                      <p className="text-xs text-gray-400">
-                        {item.vehicle.nomor_polisi}
-                        {" · "}
-                        {item.vehicle.jenis_kendaraan}
-                      </p>
-                    </div>
+            {underutilized.map((item) => (
+              <div
+                key={item.vehicle.id}
+                className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 sm:px-6"
+              >
+                <div className="flex min-w-[220px] items-center gap-3">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-red-50 text-red-500">
+                    <KategoriIcon jenis={item.vehicle.jenis_kendaraan} size={15} />
                   </div>
 
-                  <div className="w-full sm:w-40">
-                    <UtilizationBar value={item.utilisasi_persen} />
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-gray-900">{item.vehicle.nama_kendaraan}</p>
+                    <p className="text-xs text-gray-400">
+                      {item.vehicle.nomor_polisi}
+                      {" · "}
+                      {item.vehicle.jenis_kendaraan}
+                    </p>
                   </div>
-
-                  <div className="flex items-center gap-1.5 text-xs text-gray-500">
-                    <Clock size={13} className="text-gray-400" />
-                    {item.hari_tidak_terpakai == null
-                      ? "Belum pernah digunakan"
-                      : `${item.hari_tidak_terpakai} hari sejak terakhir digunakan`}
-                  </div>
-
-                  <span
-                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[10px] font-black tracking-wider ${badge.bg}`}
-                  >
-                    <span className={`h-1.5 w-1.5 rounded-full ${badge.dot}`} />
-                    {badge.label}
-                  </span>
                 </div>
-              )
-            })}
+
+                <div className="w-full sm:w-40">
+                  <UtilizationBar value={item.utilisasi_persen} />
+                </div>
+
+                <div className="flex items-center gap-1.5 text-xs text-gray-500">
+                  <Clock size={13} className="text-gray-400" />
+                  {item.hari_tidak_terpakai == null
+                    ? "Belum pernah digunakan"
+                    : `${item.hari_tidak_terpakai} hari sejak terakhir digunakan`}
+                </div>
+
+                <StatusPill status={item.live} />
+              </div>
+            ))}
           </div>
         </motion.div>
       )}
@@ -1620,9 +1216,7 @@ export default function FleetUtilizationPage() {
       >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-5 py-5 sm:px-6">
           <div>
-            <h2 className="text-base font-black text-gray-900">
-              Ringkasan Utilisasi per Kendaraan
-            </h2>
+            <h2 className="text-base font-black text-gray-900">Ringkasan Utilisasi per Kendaraan</h2>
             <p className="mt-1 text-xs text-gray-400">
               Data penggunaan kendaraan berdasarkan booking yang disetujui.
             </p>
@@ -1633,11 +1227,7 @@ export default function FleetUtilizationPage() {
             onClick={() => setSortDesc((current) => !current)}
             className="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs font-bold text-gray-600 transition-colors hover:bg-gray-100"
           >
-            {sortDesc ? (
-              <TrendingDown size={13} />
-            ) : (
-              <TrendingUp size={13} />
-            )}
+            {sortDesc ? <TrendingDown size={13} /> : <TrendingUp size={13} />}
             Utilisasi {sortDesc ? "Tertinggi" : "Terendah"}
           </button>
         </div>
@@ -1646,113 +1236,77 @@ export default function FleetUtilizationPage() {
           <table className="w-full min-w-[850px] text-sm">
             <thead>
               <tr className="border-b border-gray-100">
-                {[
-                  "Kendaraan",
-                  "Divisi Peminjam",
-                  "Booking",
-                  "Hari Pakai",
-                  "Utilisasi",
-                  "Prioritas",
-                  "Status",
-                ].map((heading) => (
-                  <th
-                    key={heading}
-                    className="px-6 py-3 text-left text-[11px] font-bold uppercase tracking-widest text-gray-400"
-                  >
-                    {heading}
-                  </th>
-                ))}
+                {["Kendaraan", "Divisi Peminjam", "Booking", "Hari Pakai", "Utilisasi", "Prioritas", "Status"].map(
+                  (heading) => (
+                    <th
+                      key={heading}
+                      className="px-6 py-3 text-left text-[11px] font-bold uppercase tracking-widest text-gray-400"
+                    >
+                      {heading}
+                    </th>
+                  ),
+                )}
               </tr>
             </thead>
 
             <tbody className="divide-y divide-gray-50">
               {sorted.length === 0 ? (
                 <tr>
-                  <td
-                    colSpan={7}
-                    className="px-6 py-16 text-center text-sm text-gray-400"
-                  >
+                  <td colSpan={7} className="px-6 py-16 text-center text-sm text-gray-400">
                     Tidak ada kendaraan yang sesuai dengan filter.
                   </td>
                 </tr>
               ) : (
-                sorted.map((item) => {
-                  const badge = statusKendaraanBadge(
-                    item.vehicle.status_ketersediaan,
-                  )
-
-                  return (
-                    <tr
-                      key={item.vehicle.id}
-                      className="transition-colors hover:bg-gray-50/60"
-                    >
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-3">
-                          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#013C9E]/8 text-[#013C9E]">
-                            <KategoriIcon
-                              jenis={item.vehicle.jenis_kendaraan}
-                              size={15}
-                            />
-                          </div>
-
-                          <div>
-                            <p className="font-bold text-gray-900">
-                              {item.vehicle.nama_kendaraan}
-                            </p>
-                            <p className="text-xs text-gray-400">
-                              {item.vehicle.nomor_polisi}
-                              {" · "}
-                              {item.vehicle.jenis_kendaraan}
-                            </p>
-                          </div>
+                sorted.map((item) => (
+                  <tr key={item.vehicle.id} className="transition-colors hover:bg-gray-50/60">
+                    <td className="px-6 py-4">
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#013C9E]/8 text-[#013C9E]">
+                          <KategoriIcon jenis={item.vehicle.jenis_kendaraan} size={15} />
                         </div>
-                      </td>
 
-                      <td className="px-6 py-4 text-sm text-gray-600">
-                        <p className="font-semibold text-gray-700">
-                          {item.divisi_utama}
-                        </p>
-
-                        {item.divisi_lain_count > 0 && (
+                        <div>
+                          <p className="font-bold text-gray-900">{item.vehicle.nama_kendaraan}</p>
                           <p className="text-xs text-gray-400">
-                            +{item.divisi_lain_count} divisi lain
+                            {item.vehicle.nomor_polisi}
+                            {" · "}
+                            {item.vehicle.jenis_kendaraan}
                           </p>
-                        )}
-                      </td>
+                        </div>
+                      </div>
+                    </td>
 
-                      <td className="px-6 py-4 font-black text-gray-900">
-                        {item.total_trip}
-                      </td>
+                    <td className="px-6 py-4 text-sm text-gray-600">
+                      <p className="font-semibold text-gray-700">{item.divisi_utama}</p>
+                      {item.divisi_lain_count > 0 && (
+                        <p className="text-xs text-gray-400">+{item.divisi_lain_count} divisi lain</p>
+                      )}
+                    </td>
 
-                      <td className="px-6 py-4 text-gray-600">
-                        {item.total_hari_pakai} hari
-                      </td>
+                    <td className="px-6 py-4 font-black text-gray-900">{item.total_trip}</td>
 
-                      <td className="w-44 px-6 py-4">
-                        <UtilizationBar
-                          value={item.utilisasi_persen}
-                        />
-                      </td>
+                    <td className="px-6 py-4 text-gray-600">{item.total_hari_pakai} hari</td>
 
-                      <td className="px-6 py-4">
-                        <span
-                          className={`rounded-md px-2.5 py-1 text-[10px] font-black tracking-wider ${prioritasBadge(item.prioritas)}`}
-                        >
-                          {item.prioritas.toUpperCase()}
-                        </span>
-                      </td>
+                    <td className="w-44 px-6 py-4">
+                      <UtilizationBar value={item.utilisasi_persen} />
+                    </td>
 
-                      <td className="px-6 py-4">
-                        <span
-                          className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[10px] font-black tracking-wider ${badge.bg}`}
-                        >
-                          <span className={`h-1.5 w-1.5 rounded-full ${badge.dot}`} />
-                          {badge.label}
-                        </span>
-                      </td>
-                    </tr>
-                  )
-                })
+                    <td className="px-6 py-4">
+                      <span
+                        className={`rounded-md px-2.5 py-1 text-[10px] font-black tracking-wider ${prioritasBadge(item.prioritas)}`}
+                      >
+                        {item.prioritas.toUpperCase()}
+                      </span>
+                    </td>
+
+                    <td className="px-6 py-4">
+                      <StatusPill status={item.live} />
+                      {item.live === "borrowed" && item.kembali && (
+                        <p className="mt-1 text-[11px] text-gray-400">Kembali {formatKey(item.kembali)}</p>
+                      )}
+                    </td>
+                  </tr>
+                ))
               )}
             </tbody>
           </table>
@@ -1761,18 +1315,9 @@ export default function FleetUtilizationPage() {
         {sorted.length > 0 && (
           <div className="border-t border-gray-100 bg-gray-50/40 px-5 py-4 sm:px-6">
             <p className="text-xs text-gray-400">
-              Menampilkan{" "}
-              <span className="font-bold text-gray-700">
-                {sorted.length}
-              </span>{" "}
-              dari{" "}
-              <span className="font-bold text-gray-700">
-                {vehicles.length}
-              </span>{" "}
-              kendaraan terdaftar · Periode{" "}
-              <span className="font-bold text-gray-700">
-                {periode}
-              </span>
+              Menampilkan <span className="font-bold text-gray-700">{sorted.length}</span> dari{" "}
+              <span className="font-bold text-gray-700">{vehicles.length}</span> kendaraan terdaftar ·
+              Periode <span className="font-bold text-gray-700">{periode}</span>
             </p>
           </div>
         )}
@@ -1791,9 +1336,7 @@ export default function FleetUtilizationPage() {
           </div>
 
           <div>
-            <h2 className="text-base font-black text-gray-900">
-              Riwayat Penggunaan Terbaru
-            </h2>
+            <h2 className="text-base font-black text-gray-900">Riwayat Penggunaan Terbaru</h2>
             <p className="text-xs text-gray-400">
               10 booking disetujui terakhir pada periode {periode.toLowerCase()}
             </p>
@@ -1804,13 +1347,7 @@ export default function FleetUtilizationPage() {
           <table className="w-full min-w-[700px] text-sm">
             <thead>
               <tr className="border-b border-gray-100">
-                {[
-                  "Tanggal",
-                  "Kendaraan",
-                  "Divisi",
-                  "Tujuan",
-                  "Durasi",
-                ].map((heading) => (
+                {["Tanggal", "Kendaraan", "Divisi", "Tujuan", "Durasi"].map((heading) => (
                   <th
                     key={heading}
                     className="px-6 py-3 text-left text-[11px] font-bold uppercase tracking-widest text-gray-400"
@@ -1824,40 +1361,24 @@ export default function FleetUtilizationPage() {
             <tbody className="divide-y divide-gray-50">
               {usageLog.length === 0 ? (
                 <tr>
-                  <td
-                    colSpan={5}
-                    className="px-6 py-16 text-center text-sm text-gray-400"
-                  >
+                  <td colSpan={5} className="px-6 py-16 text-center text-sm text-gray-400">
                     Belum ada riwayat booking pada periode ini.
                   </td>
                 </tr>
               ) : (
                 usageLog.map((item) => (
-                  <tr
-                    key={item.id}
-                    className="transition-colors hover:bg-gray-50/60"
-                  >
-                    <td className="whitespace-nowrap px-6 py-4 text-gray-500">
-                      {item.tanggal}
-                    </td>
+                  <tr key={item.id} className="transition-colors hover:bg-gray-50/60">
+                    <td className="whitespace-nowrap px-6 py-4 text-gray-500">{item.tanggal}</td>
 
                     <td className="px-6 py-4">
-                      <p className="font-bold text-gray-900">
-                        {item.kendaraan}
-                      </p>
-                      <p className="font-mono text-xs text-gray-400">
-                        {item.nomor_polisi}
-                      </p>
+                      <p className="font-bold text-gray-900">{item.kendaraan}</p>
+                      <p className="font-mono text-xs text-gray-400">{item.nomor_polisi}</p>
                     </td>
 
-                    <td className="px-6 py-4 text-gray-600">
-                      {item.divisi}
-                    </td>
+                    <td className="px-6 py-4 text-gray-600">{item.divisi}</td>
 
                     <td className="max-w-[280px] px-6 py-4 text-gray-600">
-                      <p className="line-clamp-2">
-                        {item.tujuan}
-                      </p>
+                      <p className="line-clamp-2">{item.tujuan}</p>
                     </td>
 
                     <td className="whitespace-nowrap px-6 py-4 font-black text-gray-900">

@@ -63,18 +63,18 @@ const categories = [
     label: "Standard Operating Procedures",
     icon: FileText,
   },
-  {
-    label: "Protokol Pemeliharaan",
-    icon: ClipboardList,
-  },
-  {
-    label: "Kontak Darurat",
-    icon: Phone,
-  },
-  {
-    label: "Legal & Asuransi",
-    icon: Shield,
-  },
+  // {
+  //   label: "Protokol Pemeliharaan",
+  //   icon: ClipboardList,
+  // },
+  // {
+  //   label: "Kontak Darurat",
+  //   icon: Phone,
+  // },
+  // {
+  //   label: "Legal & Asuransi",
+  //   icon: Shield,
+  // },
 ];
 
 const statusStyle: Record<StatusType, string> = {
