@@ -1,7 +1,7 @@
-
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import type { ReactElement, ReactNode } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -19,7 +19,6 @@ import {
   LifeBuoy,
   Percent,
   Shield,
-  Users,
   Zap,
 } from "lucide-react";
 
@@ -30,8 +29,8 @@ import {
   type DashboardStats,
 } from "@/lib/services/stats-service";
 
-import type { Vehicle, VehicleStatus } from "@/types/vehicle";
-import type { Booking } from "@/types/booking";
+import type { Vehicle, VehicleLiveStatus } from "@/types/vehicle";
+import type { Booking, BookingStatus } from "@/types/booking";
 
 // ─── TYPES ───────────────────────────────────────────────────────────────────
 
@@ -47,9 +46,7 @@ type BadgeConfig = {
   label: string;
 };
 
-type VehicleBadgeConfig = BadgeConfig & {
-  dot: string;
-};
+const RECENT_LIMIT = 8;
 
 // ─── HELPERS ─────────────────────────────────────────────────────────────────
 
@@ -58,45 +55,13 @@ function safeArray<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : [];
 }
 
-// Normalisasi status kendaraan.
-// VehicleStatus mengikuti tipe yang didefinisikan di types/vehicle.ts.
-function normalizeVehicleStatus(value: unknown): VehicleStatus {
-  const status = String(value ?? "")
-    .toLowerCase()
-    .trim()
-    .replace(/[_-]+/g, " ")
-    .replace(/\s+/g, " ");
-
-  switch (status) {
-    case "tersedia":
-    case "available":
-    case "ready":
-      return "tersedia";
-
-    case "sedang digunakan":
-    case "digunakan":
-    case "dipinjam":
-    case "in use":
-    case "in use vehicle":
-    case "borrowed":
-    case "booked":
-      return "sedang digunakan";
-
-    default:
-      // Fallback aman: kendaraan tidak dianggap tersedia
-      return "sedang digunakan";
-  }
-}
-
-// Status nyata kendaraan hari ini
-function liveOf(v: Vehicle): VehicleStatus {
-  const liveStatus = v.live_status;
-
-  if (liveStatus) {
-    return normalizeVehicleStatus(liveStatus);
-  }
-
-  return normalizeVehicleStatus(v.status_ketersediaan);
+// Status nyata kendaraan hari ini: live_status (dihitung server) diutamakan.
+// Jika tidak ada, "tidak tersedia" (status permanen) dianggap perawatan.
+function liveOf(v: Vehicle): VehicleLiveStatus {
+  return (
+    v.live_status ??
+    (v.status_ketersediaan === "tersedia" ? "available" : "maintenance")
+  );
 }
 
 // Tanggal booking disimpan sebagai tanggal UTC tengah malam.
@@ -127,8 +92,18 @@ function formatOrderId(id: number, tanggal?: string | null): string {
   return `#BMA-${year}-${String(id).padStart(3, "0")}`;
 }
 
-const isBus = (v: Vehicle): boolean =>
-  /bus/i.test(v.jenis_kendaraan ?? "");
+// Samarkan nama peminjam (halaman ini publik): "Budi Santoso" -> "B*** S*******".
+// Nama yang sudah disamarkan oleh server (mengandung "*") dibiarkan apa adanya.
+function maskName(name?: string | null): string {
+  const trimmed = (name ?? "").trim();
+  if (!trimmed) return "—";
+  if (trimmed.includes("*")) return trimmed;
+
+  return trimmed
+    .split(/\s+/)
+    .map((word) => word.charAt(0) + "*".repeat(Math.max(word.length - 1, 2)))
+    .join(" ");
+}
 
 // ─── DECORATIVE SHAPES ───────────────────────────────────────────────────────
 
@@ -142,7 +117,7 @@ const SHAPES = [
 
 // ─── BOOKING STATUS BADGE ────────────────────────────────────────────────────
 
-const BOOKING_STATUS_CONFIG: Record<string, BadgeConfig> = {
+const BOOKING_STATUS_CONFIG: Record<BookingStatus, BadgeConfig> = {
   menunggu: {
     cls: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:border-amber-500/30",
     label: "Menunggu",
@@ -157,79 +132,24 @@ const BOOKING_STATUS_CONFIG: Record<string, BadgeConfig> = {
     cls: "bg-red-50 text-red-700 border-red-200 dark:bg-red-500/10 dark:text-red-300 dark:border-red-500/30",
     label: "Ditolak",
   },
-
-  berjalan: {
-    cls: "bg-blue-50 text-primary border-blue-200 dark:bg-blue-500/10 dark:border-blue-500/30",
-    label: "Berjalan",
-  },
-
-  selesai: {
-    cls: "bg-muted text-muted-foreground border-border",
-    label: "Selesai",
-  },
 };
 
 function BookingStatusBadge({
   status,
 }: {
-  status?: string | null;
-}): React.ReactElement {
-  const normalizedStatus = (status ?? "")
-    .toLowerCase()
-    .trim()
-    .replace(/\s+/g, "_");
-
+  status: BookingStatus;
+}): ReactElement {
+  // Fallback untuk nilai di luar tipe (mis. status baru dari backend)
   const cfg: BadgeConfig =
-    BOOKING_STATUS_CONFIG[normalizedStatus] ?? {
+    BOOKING_STATUS_CONFIG[status] ?? {
       cls: "bg-muted text-muted-foreground border-border",
-      label: status?.trim() || "Tidak diketahui",
+      label: String(status || "Tidak diketahui"),
     };
 
   return (
     <span
       className={`inline-block whitespace-nowrap rounded-lg border px-2.5 py-1 text-[11px] font-bold ${cfg.cls}`}
     >
-      {cfg.label}
-    </span>
-  );
-}
-
-// ─── VEHICLE STATUS BADGE ────────────────────────────────────────────────────
-
-const VEHICLE_STATUS_CONFIG: Record<string, VehicleBadgeConfig> = {
-  tersedia: {
-    dot: "bg-emerald-500",
-    cls: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
-    label: "Tersedia",
-  },
-
-  "sedang digunakan": {
-    dot: "bg-amber-500",
-    cls: "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300",
-    label: "Sedang digunakan",
-  },
-};
-
-function VehicleStatusBadge({
-  status,
-}: {
-  status?: VehicleStatus | string | null;
-}): React.ReactElement {
-  const normalizedStatus = normalizeVehicleStatus(status);
-
-  // Selalu ada fallback sehingga cfg tidak pernah undefined
-  const cfg: VehicleBadgeConfig =
-    VEHICLE_STATUS_CONFIG[normalizedStatus] ?? {
-      dot: "bg-slate-500",
-      cls: "bg-slate-100 text-slate-600 dark:bg-slate-500/10 dark:text-slate-300",
-      label: "Status tidak diketahui",
-    };
-
-  return (
-    <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold ${cfg.cls}`}
-    >
-      <span className={`h-1.5 w-1.5 rounded-full ${cfg.dot}`} />
       {cfg.label}
     </span>
   );
@@ -246,8 +166,8 @@ function SectionHeader({
   id?: string;
   title: string;
   subtitle?: string;
-  action?: React.ReactNode;
-}): React.ReactElement {
+  action?: ReactNode;
+}): ReactElement {
   return (
     <div className="mb-5 flex items-end justify-between gap-4">
       <div>
@@ -259,9 +179,7 @@ function SectionHeader({
         </h2>
 
         {subtitle && (
-          <p className="mt-1 text-sm text-muted-foreground">
-            {subtitle}
-          </p>
+          <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>
         )}
       </div>
 
@@ -277,8 +195,8 @@ function TextLink({
   children,
 }: {
   href: string;
-  children: React.ReactNode;
-}): React.ReactElement {
+  children: ReactNode;
+}): ReactElement {
   return (
     <Link
       href={href}
@@ -291,7 +209,7 @@ function TextLink({
 
 // ─── WELCOME BANNER ──────────────────────────────────────────────────────────
 
-function WelcomeBanner(): React.ReactElement {
+function WelcomeBanner(): ReactElement {
   return (
     <section
       id="beranda"
@@ -314,7 +232,7 @@ function WelcomeBanner(): React.ReactElement {
       </svg>
 
       <div className="relative z-10 max-w-xl">
-        <h1 className="mb-4 text-2xl font-extrabold leading-tight tracking-tight text-foreground md:text-4xl">
+        <h1 className="text-2xl font-extrabold leading-tight tracking-tight text-foreground md:text-4xl">
           Sistem Peminjaman Kendaraan Dinas{" "}
           <span className="text-primary">BMA ITS</span>
         </h1>
@@ -331,7 +249,7 @@ function WelcomeBanner(): React.ReactElement {
             className="inline-flex items-center gap-3 rounded-2xl bg-primary px-10 py-4 text-sm font-bold text-primary-foreground transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
           >
             Ajukan peminjaman
-            <ArrowRight className="h-4 w-4" />
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
 
           <Link
@@ -339,7 +257,7 @@ function WelcomeBanner(): React.ReactElement {
             className="inline-flex items-center gap-2 text-sm font-bold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             Jadwal Reservasi
-            <CalendarDays className="h-[18px] w-[18px]" />
+            <CalendarDays className="h-[18px] w-[18px]" aria-hidden="true" />
           </Link>
         </div>
       </div>
@@ -357,36 +275,17 @@ function StatsSection({
   vehicles: Vehicle[];
   serverStats: DashboardStats | null;
   loading: boolean;
-}): React.ReactElement {
-  const show = (
-    value: number | undefined | null,
-    suffix = ""
-  ): string => {
-    return loading || value == null ? "—" : `${value}${suffix}`;
-  };
+}): ReactElement {
+  const show = (value: number | undefined | null, suffix = ""): string =>
+    loading || value == null ? "—" : `${value}${suffix}`;
+
+  const availableCount = vehicles.filter((v) => liveOf(v) === "available").length;
+  const inUseCount = vehicles.filter((v) => liveOf(v) === "borrowed").length;
 
   const items = [
-    {
-      label: "Total armada",
-      value: show(vehicles.length),
-      icon: Bus,
-    },
-    {
-      label: "Tersedia",
-      value: show(
-        vehicles.filter((v) => liveOf(v) === "tersedia").length
-      ),
-      icon: CheckCircle2,
-    },
-    {
-      label: "Sedang digunakan",
-      value: show(
-        vehicles.filter(
-          (v) => liveOf(v) === "sedang digunakan"
-        ).length
-      ),
-      icon: CarFront,
-    },
+    { label: "Total armada", value: show(vehicles.length), icon: Bus },
+    { label: "Tersedia", value: show(availableCount), icon: CheckCircle2 },
+    { label: "Sedang digunakan", value: show(inUseCount), icon: CarFront },
     {
       label: "Trip bulan ini",
       value: show(serverStats?.monthly_trips),
@@ -408,7 +307,7 @@ function StatsSection({
             className="flex items-center gap-3 rounded-xl border bg-card p-4"
           >
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-              <Icon className="h-5 w-5" strokeWidth={1.8} />
+              <Icon className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
             </div>
 
             <div className="min-w-0">
@@ -452,19 +351,21 @@ const FEATURES = [
   },
 ];
 
-function FeaturesSection(): React.ReactElement {
+function FeaturesSection(): ReactElement {
   return (
     <section aria-label="Keunggulan layanan">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {FEATURES.map(({ Icon, title, desc }) => (
           <div key={title} className="rounded-xl border bg-card p-5">
             <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10 text-primary">
-              <Icon className="h-[18px] w-[18px]" strokeWidth={1.8} />
+              <Icon
+                className="h-[18px] w-[18px]"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
             </div>
 
-            <h3 className="mb-1 text-sm font-bold text-foreground">
-              {title}
-            </h3>
+            <h3 className="mb-1 text-sm font-bold text-foreground">{title}</h3>
 
             <p className="text-xs leading-relaxed text-muted-foreground">
               {desc}
@@ -476,9 +377,6 @@ function FeaturesSection(): React.ReactElement {
   );
 }
 
-// ─── FLEET ───────────────────────────────────────────────────────────────────
-
-
 // ─── BOOKING HISTORY ─────────────────────────────────────────────────────────
 
 function BookingHistorySection({
@@ -487,7 +385,19 @@ function BookingHistorySection({
 }: {
   bookings: Booking[];
   loading: boolean;
-}): React.ReactElement {
+}): ReactElement {
+  // Urutkan dari yang terbaru diajukan
+  const recent = useMemo(
+    () =>
+      [...bookings]
+        .sort(
+          (a, b) =>
+            new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+        )
+        .slice(0, RECENT_LIMIT),
+    [bookings],
+  );
+
   return (
     <section id="booking" className="scroll-mt-24">
       <SectionHeader
@@ -495,7 +405,7 @@ function BookingHistorySection({
         subtitle="Nama peminjam disamarkan demi privasi"
         action={
           <TextLink href="/status">
-            Cek status <ChevronRight className="h-4 w-4" />
+            Cek status <ChevronRight className="h-4 w-4" aria-hidden="true" />
           </TextLink>
         }
       />
@@ -503,14 +413,11 @@ function BookingHistorySection({
       <div className="overflow-hidden rounded-2xl border bg-card">
         {loading ? (
           <div className="space-y-3 p-6">
-            {[...Array(4)].map((_, i) => (
-              <div
-                key={i}
-                className="h-8 animate-pulse rounded bg-muted"
-              />
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="h-8 animate-pulse rounded bg-muted" />
             ))}
           </div>
-        ) : bookings.length === 0 ? (
+        ) : recent.length === 0 ? (
           <p className="py-16 text-center text-sm text-muted-foreground">
             Belum ada data pemesanan.
           </p>
@@ -539,7 +446,7 @@ function BookingHistorySection({
               </thead>
 
               <tbody>
-                {bookings.slice(0, 8).map((b) => (
+                {recent.map((b) => (
                   <tr
                     key={b.id}
                     className="border-b transition-colors last:border-0 hover:bg-muted/40"
@@ -553,7 +460,7 @@ function BookingHistorySection({
                     </td>
 
                     <td className="whitespace-nowrap px-5 py-3.5 text-xs text-foreground/80">
-                      {b.nama ?? "—"}
+                      {maskName(b.nama)}
                     </td>
 
                     <td className="whitespace-nowrap px-5 py-3.5 text-xs text-muted-foreground">
@@ -608,7 +515,7 @@ const STEPS = [
   },
 ];
 
-function HowItWorksSection(): React.ReactElement {
+function HowItWorksSection(): ReactElement {
   return (
     <section aria-labelledby="alur-title">
       <SectionHeader
@@ -624,7 +531,7 @@ function HowItWorksSection(): React.ReactElement {
             className="flex items-start gap-3 xl:flex-col xl:items-center xl:text-center"
           >
             <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-              <Icon className="h-5 w-5" strokeWidth={1.8} />
+              <Icon className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
 
               <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground">
                 {i + 1}
@@ -632,13 +539,9 @@ function HowItWorksSection(): React.ReactElement {
             </div>
 
             <div>
-              <h3 className="text-sm font-bold text-foreground">
-                {title}
-              </h3>
+              <h3 className="text-sm font-bold text-foreground">{title}</h3>
 
-              <p className="text-xs text-muted-foreground">
-                {desc}
-              </p>
+              <p className="text-xs text-muted-foreground">{desc}</p>
             </div>
           </li>
         ))}
@@ -676,12 +579,13 @@ const FAQS = [
   },
 ];
 
-function FAQSection(): React.ReactElement {
+function FAQSection(): ReactElement {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
 
   return (
-    <section>
+    <section aria-labelledby="faq-title">
       <SectionHeader
+        id="faq-title"
         title="Pertanyaan umum"
         subtitle="Informasi tambahan seputar peminjaman kendaraan"
       />
@@ -699,6 +603,7 @@ function FAQSection(): React.ReactElement {
             >
               <button
                 type="button"
+                id={`faq-button-${i}`}
                 aria-expanded={open}
                 aria-controls={`faq-panel-${i}`}
                 className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
@@ -709,6 +614,7 @@ function FAQSection(): React.ReactElement {
                 </span>
 
                 <ChevronDown
+                  aria-hidden="true"
                   className={`h-4 w-4 shrink-0 text-primary transition-transform duration-300 ${
                     open ? "rotate-180" : ""
                   }`}
@@ -718,10 +624,10 @@ function FAQSection(): React.ReactElement {
               <div
                 id={`faq-panel-${i}`}
                 role="region"
+                aria-labelledby={`faq-button-${i}`}
+                aria-hidden={!open}
                 className="grid transition-[grid-template-rows] duration-300 ease-in-out"
-                style={{
-                  gridTemplateRows: open ? "1fr" : "0fr",
-                }}
+                style={{ gridTemplateRows: open ? "1fr" : "0fr" }}
               >
                 <div className="overflow-hidden">
                   <p className="px-5 pb-4 text-sm leading-relaxed text-muted-foreground">
@@ -739,12 +645,12 @@ function FAQSection(): React.ReactElement {
 
 // ─── HELP CARD ───────────────────────────────────────────────────────────────
 
-function HelpCard(): React.ReactElement {
+function HelpCard(): ReactElement {
   return (
     <section className="flex flex-col items-start gap-4 rounded-2xl bg-primary p-6 text-primary-foreground sm:flex-row sm:items-center sm:justify-between md:p-8">
       <div className="flex items-start gap-4">
         <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/15">
-          <LifeBuoy className="h-5 w-5" />
+          <LifeBuoy className="h-5 w-5" aria-hidden="true" />
         </div>
 
         <div>
@@ -753,8 +659,8 @@ function HelpCard(): React.ReactElement {
           </h2>
 
           <p className="mt-1 text-sm opacity-80">
-            Hubungi admin BMA untuk pertanyaan seputar jadwal,
-            kendaraan, dan prosedur.
+            Hubungi admin BMA untuk pertanyaan seputar jadwal, kendaraan, dan
+            prosedur.
           </p>
         </div>
       </div>
@@ -774,14 +680,12 @@ function HelpCard(): React.ReactElement {
 // Mengambil data tanpa memanggil setState.
 // Setiap endpoint ditangani secara independen agar kegagalan satu API
 // tidak menyebabkan seluruh dashboard gagal ditampilkan.
-
 async function fetchDashboardData(): Promise<DashboardData> {
-  const [vehicleResult, bookingResult, statsResult] =
-    await Promise.allSettled([
-      getVehicles(),
-      getAllBookings(),
-      getDashboardStats(),
-    ]);
+  const [vehicleResult, bookingResult, statsResult] = await Promise.allSettled([
+    getVehicles(),
+    getAllBookings(),
+    getDashboardStats(),
+  ]);
 
   const vehicles =
     vehicleResult.status === "fulfilled"
@@ -793,10 +697,7 @@ async function fetchDashboardData(): Promise<DashboardData> {
       ? safeArray<Booking>(bookingResult.value?.data)
       : [];
 
-  const stats =
-    statsResult.status === "fulfilled"
-      ? statsResult.value
-      : null;
+  const stats = statsResult.status === "fulfilled" ? statsResult.value : null;
 
   return {
     vehicles,
@@ -811,7 +712,7 @@ async function fetchDashboardData(): Promise<DashboardData> {
 
 // ─── PAGE ────────────────────────────────────────────────────────────────────
 
-export default function DashboardPage(): React.ReactElement {
+export default function DashboardPage(): ReactElement {
   const [data, setData] = useState<DashboardData | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -819,46 +720,30 @@ export default function DashboardPage(): React.ReactElement {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
-    // Mengambil data dashboard
     const refresh = async (): Promise<void> => {
       try {
         const result = await fetchDashboardData();
-
-        if (!cancelled) {
-          setData(result);
-        }
+        if (!cancelled) setData(result);
       } catch (error) {
         console.error("Dashboard fetch error:", error);
 
         if (!cancelled) {
-          setData({
-            vehicles: [],
-            bookings: [],
-            stats: null,
-            failed: true,
-          });
+          setData({ vehicles: [], bookings: [], stats: null, failed: true });
         }
       }
     };
 
-    // Refresh otomatis setiap tengah malam
+    // Refresh otomatis setiap tengah malam agar status "hari ini" ikut berganti
     const scheduleNextRefresh = (): void => {
       const now = new Date();
       const midnight = new Date(now);
-
       midnight.setHours(24, 0, 0, 0);
 
-      const delay = Math.max(
-        1000,
-        midnight.getTime() - now.getTime()
-      );
+      const delay = Math.max(1000, midnight.getTime() - now.getTime());
 
       timer = setTimeout(async () => {
         await refresh();
-
-        if (!cancelled) {
-          scheduleNextRefresh();
-        }
+        if (!cancelled) scheduleNextRefresh();
       }, delay);
     };
 
@@ -867,10 +752,7 @@ export default function DashboardPage(): React.ReactElement {
 
     return () => {
       cancelled = true;
-
-      if (timer) {
-        clearTimeout(timer);
-      }
+      if (timer) clearTimeout(timer);
     };
   }, [reloadKey]);
 
@@ -885,20 +767,17 @@ export default function DashboardPage(): React.ReactElement {
   };
 
   return (
-    <div className="w-full min-w-0 max-w-[1600px] space-y-8 px-4 pb-12 pt-4 sm:px-6 sm:space-y-10 lg:px-8 lg:pt-8">
-
-      {/* WELCOME */}
+    <div className="w-full min-w-0 max-w-[1600px] space-y-8 px-4 pb-12 pt-4 sm:space-y-10 sm:px-6 lg:px-8 lg:pt-8">
       <WelcomeBanner />
 
-      {/* ERROR STATE */}
       {data?.failed && (
         <div
           role="alert"
           className="flex items-center justify-between gap-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
         >
           <span>
-            Sebagian data gagal dimuat. Data yang berhasil diterima
-            tetap ditampilkan.
+            Sebagian data gagal dimuat. Data yang berhasil diterima tetap
+            ditampilkan.
           </span>
 
           <button
@@ -911,32 +790,21 @@ export default function DashboardPage(): React.ReactElement {
         </div>
       )}
 
-      {/* STATISTICS */}
       <StatsSection
         vehicles={vehicles}
         serverStats={data?.stats ?? null}
         loading={loading}
       />
 
-      {/* FEATURES */}
       <FeaturesSection />
 
+      <BookingHistorySection bookings={bookings} loading={loading} />
 
-      {/* BOOKING HISTORY */}
-      <BookingHistorySection
-        bookings={bookings}
-        loading={loading}
-      />
-
-      {/* HOW IT WORKS */}
       <HowItWorksSection />
 
-      {/* FAQ */}
       <FAQSection />
 
-      {/* HELP */}
       <HelpCard />
-
     </div>
   );
 }

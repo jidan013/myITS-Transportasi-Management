@@ -17,7 +17,7 @@ import {
 import { getVehicles } from "@/lib/services/vehicle";
 import { getAllBookings } from "@/lib/services/booking-service";
 import { getAdminMe } from "@/lib/services/auth-service";
-import type { Vehicle } from "@/types/vehicle";
+import type { Vehicle, VehicleLiveStatus } from "@/types/vehicle";
 import type { Booking, BookingStatus } from "@/types/booking";
 import type { Admin } from "@/types/auth";
 import { cn } from "@/lib/utils";
@@ -72,9 +72,13 @@ function formatOrderId(id: number, tanggal?: string | null): string {
   return `#BMA-${year}-${String(id).padStart(3, "0")}`;
 }
 
-// Status kendaraan saat ini: utamakan live_status jika tersedia.
-function getVehicleStatus(v: Vehicle) {
-  return v.live_status ?? v.status_ketersediaan;
+// Status nyata kendaraan hari ini: live_status (dihitung server) diutamakan.
+// Jika tidak ada, "tidak tersedia" (status permanen) dianggap perawatan.
+function getVehicleStatus(v: Vehicle): VehicleLiveStatus {
+  return (
+    v.live_status ??
+    (v.status_ketersediaan === "tersedia" ? "available" : "maintenance")
+  );
 }
 
 // ─── Badge ────────────────────────────────────────────────────────────────────
@@ -161,12 +165,12 @@ export default function AdminDashboardPage() {
       { label: "Total armada", value: String(vehicles.length), icon: Bus },
       {
         label: "Tersedia",
-        value: String(vehicles.filter((v) => getVehicleStatus(v) === "tersedia").length),
+        value: String(vehicles.filter((v) => getVehicleStatus(v) === "available").length),
         icon: CheckCircle2,
       },
       {
         label: "Sedang dipinjam",
-        value: String(vehicles.filter((v) => getVehicleStatus(v) === "sedang digunakan").length),
+        value: String(vehicles.filter((v) => getVehicleStatus(v) === "borrowed").length),
         icon: CarFront,
       },
       { label: "Menunggu", value: String(pendingCount), icon: Clock },
